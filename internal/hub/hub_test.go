@@ -3,6 +3,7 @@ package hub
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -204,7 +205,7 @@ func TestEnsureHub(t *testing.T) {
 	if err != nil || ready {
 		t.Fatalf("hub recém-criado não está pronto ainda: %v %v", ready, err)
 	}
-	if f.calls[0] != "workspace w1 wmonit "+dir || !strings.Contains(f.calls[2], "start pendencias claude w1:p1 --permission-mode acceptEdits") {
+	if f.calls[0] != "workspace w1 wmonit "+dir || !strings.Contains(f.calls[2], "start pendencias claude w1:p1 --permission-mode auto") {
 		t.Errorf("chamadas = %v", f.calls)
 	}
 	f.calls = nil
@@ -229,8 +230,11 @@ func TestDigest(t *testing.T) {
 			Screen:     "Do you want to proceed?",
 			JiraStatus: "Em Andamento",
 			MR:         &mr,
+			Notes:      "#3 09/10/2026 09:00 [falta] responder a thread do cache",
+			Actions:    []string{"mr-comments-apply", "review-mine"},
 		}},
-		Others: []herdr.Workspace{{Label: "bode_os", AgentStatus: herdr.StatusIdle}},
+		NoteCounts: map[string]int{"ROT-10": 2},
+		Others:     []herdr.Workspace{{Label: "bode_os", AgentStatus: herdr.StatusIdle}},
 		Jira: &jira.Summary{Open: []jira.Issue{
 			{Key: "ROT-9", Status: "Em Andamento"},
 			{Key: "ROT-10", Status: "Aberto", Summary: "atrasada", Due: "2026-10-01"},
@@ -240,9 +244,10 @@ func TestDigest(t *testing.T) {
 	}
 	d := Digest(in)
 	for _, want := range []string{
+		"Ações do wmonit_send: mr-comments-apply, review-mine",
 		claude.ReplyFile, "### rot-9", "Jira: ROT-9 — Em Andamento", "MR: hades!42", "travado esperando por mim",
 		"pedido esperando", "> cuidado com o cache", "Do you want to proceed?", "bode_os",
-		"ROT-10 [Aberto] atrasada · prazo 2026-10-01 (ATRASADA)", "front!7 aguardando a minha revisão", "ligar pro cliente",
+		"ROT-10 [Aberto] atrasada · prazo 2026-10-01 (ATRASADA) · 2 anotação(ões)", "[falta] responder a thread do cache", "front!7 aguardando a minha revisão", "ligar pro cliente",
 	} {
 		if !strings.Contains(d, want) {
 			t.Errorf("digest sem %q", want)
@@ -307,6 +312,33 @@ func TestReopenResumesConversation(t *testing.T) {
 	last = f.calls[len(f.calls)-1]
 	if !strings.Contains(last, "--session-id "+got.ClaudeSession) || got.ClaudeSession == sess.ClaudeSession {
 		t.Fatalf("sem transcript deveria começar conversa nova: %q", last)
+	}
+}
+
+// Revisão fechada no herdr guarda o commit revisado (base do aviso de que o
+// autor subiu ajustes); desenvolvimento não.
+func TestReconcileRecordsReviewedSHA(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	snap := Snapshot{At: time.Now()}
+	rev := session.Session{Label: "r", Workspace: "w1", Kind: session.KindMR, Mode: session.ModeReview,
+		Repo: "repo", Worktree: dir, Status: session.StatusActive, NotifiedSHA: "velho"}
+	if !Reconcile(&rev, snap) || rev.ReviewedSHA == "" || rev.NotifiedSHA != "" {
+		t.Fatalf("revisão fechada = %+v", rev)
+	}
+	dev := session.Session{Label: "d", Workspace: "w2", Kind: session.KindIssue,
+		Repo: "repo", Worktree: dir, Status: session.StatusActive}
+	if !Reconcile(&dev, snap) || dev.ReviewedSHA != "" {
+		t.Fatalf("desenvolvimento não guarda commit: %+v", dev)
 	}
 }
 

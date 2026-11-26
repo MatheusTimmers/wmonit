@@ -42,72 +42,67 @@ type keySection struct {
 
 var keySections = []keySection{
 	{"Geral", []keyHelp{
-		{"tab / shift+tab · 1-6", "trocar de aba"},
-		{"g", "relatório do dia"},
-		{"r", "atualizar GitLab e Jira"},
-		{"?", "esta tela (atalhos e config)"},
-		{"q · ctrl+c", "sair"},
+		{"tab / shift+tab · 1-6", "Troca de aba"},
+		{"g", "Mostra o relatório do dia"},
+		{"r", "Atualiza GitLab e Jira"},
+		{"?", "Mostra atalhos e config"},
+		{"q · ctrl+c", "Sai do wmonit"},
 	}},
 	{"Workspaces (aba 6)", []keyHelp{
-		{"n", "novo workspace livre (formulário)"},
-		{"enter", "detalhes: links, git, MR, conversa e tela do Claude"},
-		{"a", "abrir o workspace no herdr"},
-		{"p", "mandar mensagem ao Claude do workspace"},
-		{"x", "mandar esc ao Claude (interromper)"},
-		{"t", "confirmar a pasta quando o Claude pede (🔐)"},
-		{"i", "pedir a análise de pendências"},
-		{"s", "entregar: push, MR no GitLab, issue para revisão"},
-		{"C (duas vezes)", "concluir os que têm MR mergeado ou issue resolvida"},
-		{"L", "ligar a uma issue ou MR"},
-		{"u", "adotar um workspace de fora"},
-		{"w", "reabrir um workspace fechado (retoma a conversa)"},
-		{"v", "diff contra a branch base"},
-		{"o", "abrir a issue/MR no navegador"},
-		{"f / F", "concluir (F descarta mudanças)"},
-		{"d / D", "concluir e tirar da lista"},
+		{"n", "Cria workspace livre"},
+		{"enter", "Apresenta detalhes do item selecionado"},
+		{"a", "Abre, reabre ou restaura workspace"},
+		{"c", "Interage com o Claude"},
+		{"i", "Pede a análise de pendências"},
+		{"s", "Entrega tarefa selecionada"},
+		{"L", "Linka uma tarefa ou MR a um workspace"},
+		{"o", "Abre tarefa ou MR no navegador"},
+		{"d", "Adormece, arquiva ou remove workspace"},
+		{"menus", "j/k move · enter escolhe · esc cancela"},
 	}},
 	{"GitLab e Jira (abas 3 e 4)", []keyHelp{
-		{"j / k", "selecionar"},
-		{"enter", "detalhes"},
-		{"c", "criar workspace para o item"},
-		{"o", "abrir no navegador"},
-		{"/", "buscar"},
+		{"j / k", "Seleciona o item"},
+		{"enter", "Apresenta detalhes do item selecionado"},
+		{"c", "Cria workspace para o item"},
+		{"a", "Abre o workspace do item"},
+		{"o", "Abre tarefa ou MR no navegador"},
+		{"/", "Busca nos itens"},
 	}},
 	{"Tarefas (aba 5)", []keyHelp{
-		{"a", "adicionar (@today, @2026-06-15 15:00, !alta, !critica)"},
-		{"espaço", "concluir"},
-		{"d", "apagar"},
+		{"a", "Adiciona tarefa (@today, @2026-06-15 15:00, !alta, !critica)"},
+		{"espaço", "Conclui tarefa selecionada"},
+		{"d", "Apaga tarefa selecionada"},
 	}},
 	{"Formulário de criação", []keyHelp{
-		{"tab / enter", "próximo campo"},
-		{"shift+tab", "campo anterior"},
-		{"/", "filtrar a lista de repositórios"},
-		{"← / →", "trocar o modelo"},
-		{"alt+enter", "quebrar linha no texto"},
-		{"ctrl+e", "escrever o texto no editor"},
-		{"esc", "cancelar"},
+		{"tab / enter", "Vai para o próximo campo"},
+		{"shift+tab", "Volta ao campo anterior"},
+		{"/", "Filtra os repositórios"},
+		{"← / →", "Troca o modelo"},
+		{"alt+enter", "Quebra linha no texto"},
+		{"ctrl+e", "Escreve o texto no editor"},
+		{"esc", "Cancela"},
 	}},
 	{"Mensagem e listas", []keyHelp{
-		{"ctrl+d", "enviar a mensagem"},
-		{"ctrl+e", "escrever no editor"},
-		{"/", "filtrar a lista (L)"},
-		{"pgup / pgdn · home / end", "paginar"},
-		{"esc", "cancelar"},
+		{"ctrl+d", "Envia a mensagem"},
+		{"ctrl+e", "Escreve no editor"},
+		{"/", "Filtra a lista"},
+		{"pgup / pgdn · home / end", "Pagina"},
+		{"esc", "Cancela"},
 	}},
 	{"Detalhes", []keyHelp{
-		{"j / k · pgup / pgdn", "rolar"},
-		{"o", "abrir no navegador"},
-		{"esc / q", "voltar"},
+		{"j / k · pgup / pgdn", "Rola"},
+		{"o", "Abre tarefa ou MR no navegador"},
+		{"esc / q", "Volta"},
 	}},
 	{"No herdr", []keyHelp{
-		{"prefix+m", "abrir o wmonit num popup (plugin)"},
-		{"ctrl+clique num link", "issue do Jira ou MR → formulário da tarefa"},
+		{"prefix+m", "Abre o wmonit num popup"},
+		{"ctrl+clique num link", "Abre o formulário da tarefa ou MR"},
 	}},
 	{"Linha de comando", []keyHelp{
-		{"wmonit --demo", "dados fictícios"},
-		{"wmonit --open <chave|link>", "abrir direto o formulário da tarefa"},
-		{"wmonit herdr-plugin install", "ligar o plugin do herdr"},
-		{"WMONIT_CONFIG=<arquivo>", "usar outro arquivo de config"},
+		{"wmonit --demo", "Roda com dados fictícios"},
+		{"wmonit --open <chave|link>", "Abre direto o formulário da tarefa"},
+		{"wmonit herdr-plugin install", "Instala o plugin do herdr"},
+		{"WMONIT_CONFIG=<arquivo>", "Usa outro arquivo de config"},
 	}},
 }
 
@@ -159,7 +154,7 @@ func (m Model) updateHelp(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "e":
 		if m.help.tab == helpConfig {
-			return m, editConfigCmd(m.cfg)
+			return m, editConfigCmd(m.cfg, m.exec)
 		}
 	}
 	var cmd tea.Cmd
@@ -167,12 +162,12 @@ func (m Model) updateHelp(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func editConfigCmd(cfg config.Config) tea.Cmd {
+func editConfigCmd(cfg config.Config, run ExecFunc) tea.Cmd {
 	path := config.Path()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return func() tea.Msg { return configEditedMsg{err: err} }
 	}
-	return tea.ExecProcess(editorCommand(cfg, path), func(err error) tea.Msg { return configEditedMsg{err: err} })
+	return run(editorCommand(cfg, path), func(err error) tea.Msg { return configEditedMsg{err: err} })
 }
 
 func (m Model) reloadConfig(msg configEditedMsg) (tea.Model, tea.Cmd) {
@@ -282,6 +277,7 @@ func (m Model) configText(width int) string {
 		{"email", orEmpty(c.Jira.Email)},
 		{"token", secret(c.Jira.Token)},
 		{"status_order", orEmpty(strings.Join(c.Jira.StatusOrder, ", "))},
+		{"code_statuses", orEmpty(strings.Join(c.Jira.CodeStatuses, ", "))},
 		{"complexity_field", orEmpty(c.Jira.ComplexityField)},
 		{"start_transition", orEmpty(c.Jira.StartTransition)},
 		{"review_transition", orEmpty(c.Jira.ReviewTransition)},
@@ -312,6 +308,9 @@ func (m Model) configText(width int) string {
 		{"prices", orEmpty(strings.Join(prices, ", "))},
 	})
 	group("[herdr]", []kv{
+		{"backend", orEmpty(c.Herdr.Backend)},
+		{"app_bin", orEmpty(c.Herdr.AppBin)},
+		{"core_bin", orEmpty(c.Herdr.CoreBin)},
 		{"bin", c.Herdr.Bin},
 		{"session", orEmpty(c.Herdr.Session)},
 		{"editor", c.Herdr.Editor},

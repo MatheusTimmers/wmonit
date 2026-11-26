@@ -183,13 +183,13 @@ func replyPath(prompt string) string {
 const demoReply = `## Travado
 
 - **hades-9470** — o Claude espera você aprovar uma edição em ` + "`report.go`" + `. Abra o workspace (a) e responda.
-- **rot-512** — o CI do MR backoffice!412 quebrou em ` + "`test-integration`" + ` e há threads abertas. Peça ao Claude: "corrija o test-integration e responda as threads".
+- **rot-512** — o MR backoffice!412 está em conflito com a branch de destino e há threads abertas. Peça ao Claude: "faça o rebase e aplique os comentários".
 
 ## Próximos passos
 
 1. Destravar o hades-9470 (2 min).
-2. Delegar ao rot-512 a correção do CI.
-3. Concluir o rot-498 com C — o MR já foi mergeado.
+2. Delegar ao rot-512 o rebase e os comentários.
+3. Concluir o rot-498 com d — o MR já foi mergeado.
 
 ## Riscos
 

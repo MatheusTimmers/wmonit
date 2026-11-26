@@ -37,7 +37,9 @@ func (GitLabSource) MRNotes(ctx context.Context, projectID, iid int) ([]gitlab.N
 // contrato do *jira.Client usado pela UI.
 type JiraSource struct{}
 
-func (JiraSource) Fetch(ctx context.Context) (*jira.Summary, error) { return Jira(), nil }
+func (JiraSource) Fetch(ctx context.Context, watch, track []string) (*jira.Summary, error) {
+	return Jira(), nil
+}
 
 func (JiraSource) IssueDetail(ctx context.Context, key string) (*jira.IssueDetail, error) {
 	return &jira.IssueDetail{
@@ -127,6 +129,12 @@ func issue(key, summary, status, cat, typ, prio string, rank int, cx, due string
 	return is
 }
 
+// following preenche o responsável de uma issue da seção Acompanhamento.
+func following(is jira.Issue, assignee string) jira.Issue {
+	is.Assignee = assignee
+	return is
+}
+
 // Jira devolve um resumo do Jira inventado: issues abertas em vários status
 // (com prioridade, complexidade e prazo) e resolvidas espalhadas no tempo
 // para popular a aba Desempenho.
@@ -144,6 +152,10 @@ func Jira() *jira.Summary {
 			issue("ROT-499", "Ajustar parser de mensagens", "Em Deploy", "indeterminate", "Bug", "Low", 5, "Baixa", "", 5, -1),
 			issue("ROT-520", "Investigar lentidão no fechamento", "Bloqueado", "indeterminate", "Bug", "High", 1, "Média", yesterday, 1, -1),
 			issue("ROT-525", "Mapear regras de roteamento novas", "Análise em Progresso", "new", "Story", "Medium", 3, "Alta", "", 1, -1),
+		},
+		Following: []jira.Issue{
+			following(issue("ROT-530", "Divergência de posição no fechamento", "Aplicando Correção", "indeterminate", "Bug", "High", 1, "", "", 6, -1), "Fulano de Tal"),
+			following(issue("PRO-1201", "Nota de corretagem sem operações em opções", "Aberto", "new", "Bug", "Medium", 3, "", "", 12, -1), ""),
 		},
 		Resolved: []jira.Issue{
 			issue("ROT-498", "Ajustar timeout do roteador", "Concluído", "done", "Bug", "High", 1, "Média", "", 4, 1),

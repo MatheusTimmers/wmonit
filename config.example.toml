@@ -7,6 +7,7 @@
 url = "https://gitlab.nelogica.com.br" # ajuste para a URL real do GitLab da Nelogica
 token = ""                             # Personal Access Token: read_api basta para ler; api para abrir MR com s
 draft_mr = false                       # MRs abertos com s nascem como draft
+mr_check_minutes = 2                   # de quanto em quanto tempo checa mudanças nos MRs das tarefas
 
 [jira]
 url = "https://jira.nelogica.com.br" # ajuste para a URL real do Jira
@@ -23,10 +24,19 @@ status_order = [
   "Em Deploy",
 ]
 
+# Status de issue que pedem código: só esses aparecem no `wmonit ws pending`
+# (painel "Sem workspace" do Herdr app), agrupados nessa ordem. Ignora
+# acentos e maiúsculas; "Revisão" também pega "Revisão 1". Vazio = todos.
+code_statuses = ["Aberto", "Selecionado", "Revisão", "Análise em Progresso", "Em Andamento"]
+
 # Id do campo de complexidade da issue, usado na aba Desempenho
 # (ex.: "customfield_10106"). Vazio = detecção automática pelo nome
 # (procura um campo cujo nome contenha "complex").
 complexity_field = ""
+
+# Projeto da equipe. Issues que você segue e estão em outro projeto são
+# rastreadas; quando voltam para este, a aba Jira avisa (notificação + 🔙).
+home_project = "ROT"
 
 # Transições automáticas (nome do status de destino; vazio = não mexe):
 # start_transition ao criar o workspace de uma issue, review_transition ao
@@ -39,6 +49,8 @@ review_transition = ""
 [goals]
 weekly_mrs = 0
 weekly_issues = 0
+# Colega comparado na aba Desempenho (username do GitLab e do Jira); vazio desliga.
+colleague = ""
 
 # Workspaces do herdr (aba Workspaces; 'c' numa issue/MR, 'n' livre).
 [claude]
@@ -68,8 +80,11 @@ template = ""
 # cache_write = 0.0
 
 [herdr]
+backend = "tui"    # tui (o herdr de terminal) | app (a janela Herdr app + herdr-core)
+app_bin = ""       # backend app: herdr-app (vazio = PATH ou %LOCALAPPDATA%\Programs\herdr-app)
+core_bin = ""      # backend app: hc (vazio = PATH ou %LOCALAPPDATA%\Programs\herdr-core)
 bin = "herdr"      # binário do herdr
-editor = "nvim ."  # comando da aba de editor de cada workspace
+editor = "nvim"  # comando da aba de editor de cada workspace
 session = ""       # sessão nomeada do herdr (vazio = a padrão)
 events = true      # assina os eventos do herdr pelo socket (sem isso, só polling)
 metadata = true    # publica Jira/MR/CI/git de cada tarefa na sidebar do herdr

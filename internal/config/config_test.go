@@ -23,7 +23,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Claude.PermissionMode != "" || cfg.Claude.Model != "" {
 		t.Errorf("Claude.PermissionMode/Model deveriam ficar vazios: %q %q", cfg.Claude.PermissionMode, cfg.Claude.Model)
 	}
-	if cfg.Herdr.Bin != "herdr" || cfg.Herdr.Editor != "nvim ." {
+	if cfg.Herdr.Bin != "herdr" || cfg.Herdr.Editor != "nvim" {
 		t.Errorf("Herdr = %+v", cfg.Herdr)
 	}
 }

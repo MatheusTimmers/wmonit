@@ -48,13 +48,19 @@ func renderRows(rows []row, cursor int) (string, int) {
 
 // currentRows devolve as linhas da aba ativa (só GitLab e Jira têm seleção).
 func (m Model) currentRows() []row {
+	var rows []row
 	switch m.tab {
 	case tabGitLab:
-		return m.gitlabRows()
+		rows = m.gitlabRows()
 	case tabJira:
-		return m.jiraRows()
+		rows = m.jiraRows()
+	default:
+		return nil
 	}
-	return nil
+	if m.sui.info != "" {
+		rows = append([]row{{text: m.sui.info}, {text: ""}}, rows...)
+	}
+	return rows
 }
 
 func (m Model) focusCount() int {
@@ -103,7 +109,7 @@ func (m Model) gitlabRows() []row {
 					continue
 				}
 				seen[id] = true
-				items = append(items, row{text: renderMR(mrs[i]), item: &focusItem{mr: &mrs[i]}})
+				items = append(items, m.itemRow(renderMR(mrs[i]), &focusItem{mr: &mrs[i]}))
 			}
 		}
 		add(m.fetch.gl.OpenMRs)
@@ -138,7 +144,7 @@ func (m Model) gitlabRows() []row {
 			return
 		}
 		for i := range mrs {
-			rows = append(rows, row{text: renderMR(mrs[i]), item: &focusItem{mr: &mrs[i]}})
+			rows = append(rows, m.itemRow(renderMR(mrs[i]), &focusItem{mr: &mrs[i]}))
 		}
 	}
 	addMRs("📬 MRs abertos", m.fetch.gl.OpenMRs)
@@ -151,7 +157,7 @@ func (m Model) gitlabRows() []row {
 		hdr(dim.Render("  nenhum"))
 	}
 	for i := range m.fetch.gl.ReviewPending {
-		rows = append(rows, row{text: renderReviewMR(m.fetch.gl.ReviewPending[i]), item: &focusItem{mr: &m.fetch.gl.ReviewPending[i]}})
+		rows = append(rows, m.itemRow(renderReviewMR(m.fetch.gl.ReviewPending[i]), &focusItem{mr: &m.fetch.gl.ReviewPending[i]}))
 	}
 	hdr("")
 	addMRs("✅ Mergeados nesta semana", merged)
@@ -178,10 +184,11 @@ func (m Model) jiraRows() []row {
 					continue
 				}
 				seen[issues[i].Key] = true
-				items = append(items, row{text: m.issueLine(issues[i]), item: &focusItem{issue: &issues[i]}})
+				items = append(items, m.itemRow(m.issueLine(issues[i]), &focusItem{issue: &issues[i]}))
 			}
 		}
 		add(m.fetch.ji.Open)
+		add(m.fetch.ji.Following)
 		add(m.fetch.ji.Resolved)
 		hdr(section.Render(fmt.Sprintf("🔎 filtro: %q (%d)", m.filter, len(items))))
 		rows = append(rows, items...)
@@ -212,18 +219,27 @@ func (m Model) jiraRows() []row {
 			issues := groups[name]
 			hdr(statusHead.Render(fmt.Sprintf("▍%s (%d)", name, len(issues))))
 			for i := range issues {
-				rows = append(rows, row{text: m.issueLine(issues[i]), item: &focusItem{issue: &issues[i]}})
+				rows = append(rows, m.itemRow(m.issueLine(issues[i]), &focusItem{issue: &issues[i]}))
 			}
 			hdr("")
 		}
 	}
+
+	hdr(section.Render(fmt.Sprintf("👁 Acompanhamento (%d)", len(m.fetch.ji.Following))))
+	if len(m.fetch.ji.Following) == 0 {
+		hdr(dim.Render("  nenhuma"))
+	}
+	for i := range m.fetch.ji.Following {
+		rows = append(rows, m.itemRow(m.followingLine(m.fetch.ji.Following[i]), &focusItem{issue: &m.fetch.ji.Following[i]}))
+	}
+	hdr("")
 
 	hdr(section.Render("✅ Resolvidas nesta semana"))
 	if len(resolvedWeek) == 0 {
 		hdr(dim.Render("  nenhuma"))
 	}
 	for i := range resolvedWeek {
-		rows = append(rows, row{text: resolvedLine(resolvedWeek[i]), item: &focusItem{issue: &resolvedWeek[i]}})
+		rows = append(rows, m.itemRow(resolvedLine(resolvedWeek[i]), &focusItem{issue: &resolvedWeek[i]}))
 	}
 	return rows
 }
@@ -238,7 +254,27 @@ func (m Model) issueLine(is jira.Issue) string {
 	if is.Due != "" {
 		line += dim.Render(" (vence " + is.Due + ")")
 	}
-	return line + m.mrBadge(is.Key)
+	return line + m.backBadge(is) + m.mrBadge(is.Key)
+}
+
+// followingLine renderiza uma issue acompanhada: como a aberta, mais o
+// status e o responsável, já que não seguem o seu fluxo.
+func (m Model) followingLine(is jira.Issue) string {
+	who := is.Assignee
+	if who == "" {
+		who = "sem responsável"
+	}
+	line := warnStyle.Render(is.Key) + " " + is.Summary + prioBadge(is.Priority)
+	return line + dim.Render(" · "+is.Status+" · "+who) + m.backBadge(is) + m.mrBadge(is.Key)
+}
+
+// backBadge marca a issue seguida que voltou para o projeto da equipe,
+// com a chave que ela tinha fora.
+func (m Model) backBadge(is jira.Issue) string {
+	if e, ok := m.away.Get(is.ID); ok && e.Returned != "" {
+		return okStyle.Render(" 🔙 voltou de " + e.Key)
+	}
+	return ""
 }
 
 func resolvedLine(is jira.Issue) string {

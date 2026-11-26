@@ -23,15 +23,17 @@ func TestNextStep(t *testing.T) {
 		want string
 	}{
 		{"concluído", stepInput{sess: session.Session{Status: session.StatusCompleted}}, ""},
-		{"fechado", stepInput{sess: session.Session{Status: session.StatusActive}}, "w reabre"},
-		{"confiança", stepInput{sess: active, agent: idle, trust: true}, "t confirma"},
+		{"fechado", stepInput{sess: session.Session{Status: session.StatusActive}}, "a reabre"},
+		{"revisão aguardando", stepInput{sess: session.Session{Status: session.StatusActive, Mode: session.ModeReview, ReviewedSHA: "a"}}, "aguardando os ajustes"},
+		{"autor subiu", stepInput{sess: session.Session{Status: session.StatusActive, Mode: session.ModeReview, ReviewedSHA: "a"}, authorUpdated: true}, "pede a re-revisão"},
+		{"confiança", stepInput{sess: active, agent: idle, trust: true}, "c confirma"},
 		{"travado", stepInput{sess: active, agent: &herdr.Agent{Status: herdr.StatusBlocked}}, "a abre no herdr"},
-		{"limpar", stepInput{sess: active, agent: idle, staleReason: "MR x mergeado"}, "f conclui"},
-		{"ci", stepInput{sess: active, agent: idle, mr: &gitlab.MRStatus{State: "opened", HeadPipeline: &gitlab.Pipeline{Status: "failed"}}}, "CI quebrado"},
+		{"limpar", stepInput{sess: active, agent: idle, staleReason: "MR x mergeado"}, "d remove"},
+		{"conflito", stepInput{sess: active, agent: idle, mr: &gitlab.MRStatus{State: "opened", HasConflicts: true, BlockingDiscussionsResolved: true}}, "o rebase"},
 		{"pronto", stepInput{sess: active, agent: idle, mr: &gitlab.MRStatus{State: "opened", DetailedMergeStatus: "mergeable", BlockingDiscussionsResolved: true}}, "pronto para merge"},
-		{"sujo", stepInput{sess: active, agent: idle, git: &worktree.Info{Dirty: []string{" M a.go"}}}, "p pede o commit"},
-		{"enviar", stepInput{sess: active, agent: idle, git: &worktree.Info{Commits: []string{"abc x"}}}, "s faz o push"},
-		{"sem claude", stepInput{sess: active}, "p sobe um"},
+		{"sujo", stepInput{sess: active, agent: idle, git: &worktree.Info{Dirty: []string{" M a.go"}}}, "c pede o commit"},
+		{"enviar", stepInput{sess: active, agent: idle, git: &worktree.Info{Commits: []string{"abc x"}}}, "s entrega: push"},
+		{"sem claude", stepInput{sess: active}, "c sobe um"},
 		{"nada", stepInput{sess: active, agent: idle, git: &worktree.Info{Upstream: "origin/x"}}, ""},
 	}
 	for _, c := range cases {
@@ -66,7 +68,7 @@ func TestSessionDetailShowsEverything(t *testing.T) {
 		"criado ontem", "modelo opus",
 		"Próximo passo",
 		"Jira ROT-512", "prioridade", "Descrição de demonstração", "Product Owner",
-		"MR backoffice!412", "feature/ROT-512", "CI falhou (test-integration)", "Ana Revisora",
+		"MR backoffice!412", "feature/ROT-512", "conflito com a branch de destino", "Ana Revisora",
 		"herdr", "rot-512",
 		"Sua explicação", "cuidado com a paginação",
 		"Tela do Claude",

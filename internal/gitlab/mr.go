@@ -8,15 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
-
-type Pipeline struct {
-	ID     int    `json:"id"`
-	Status string `json:"status"`
-	WebURL string `json:"web_url"`
-}
 
 type MRStatus struct {
 	State                       string    `json:"state"`
@@ -24,18 +19,11 @@ type MRStatus struct {
 	HasConflicts                bool      `json:"has_conflicts"`
 	DetailedMergeStatus         string    `json:"detailed_merge_status"`
 	BlockingDiscussionsResolved bool      `json:"blocking_discussions_resolved"`
-	HeadPipeline                *Pipeline `json:"head_pipeline"`
 	WebURL                      string    `json:"web_url"`
+	SHA                         string    `json:"sha"`
+	UserNotesCount              int       `json:"user_notes_count"`
 	ApprovalsLeft               int       `json:"-"`
-	FailedJobs                  []string  `json:"-"`
 	At                          time.Time `json:"-"`
-}
-
-func (s *MRStatus) CI() string {
-	if s == nil || s.HeadPipeline == nil {
-		return ""
-	}
-	return s.HeadPipeline.Status
 }
 
 func (s *MRStatus) Problems() []string {
@@ -48,18 +36,6 @@ func (s *MRStatus) Problems() []string {
 		return []string{"MR mergeado"}
 	case "closed":
 		return []string{"MR fechado"}
-	}
-	switch s.CI() {
-	case "failed":
-		p := "CI falhou"
-		if len(s.FailedJobs) > 0 {
-			p += " (" + strings.Join(s.FailedJobs, ", ") + ")"
-		}
-		out = append(out, p)
-	case "running", "pending", "created", "preparing", "waiting_for_resource":
-		out = append(out, "CI rodando")
-	case "canceled":
-		out = append(out, "CI cancelado")
 	}
 	if s.HasConflicts {
 		out = append(out, "conflito com a branch de destino")
@@ -82,13 +58,104 @@ func (s *MRStatus) Problems() []string {
 	return out
 }
 
+// Changes descreve o que mudou no MR entre duas leituras do status.
+func Changes(prev, cur *MRStatus) []string {
+	if prev == nil || cur == nil {
+		return nil
+	}
+	var out []string
+	if prev.State != cur.State {
+		switch cur.State {
+		case "merged":
+			out = append(out, "mergeado")
+		case "closed":
+			out = append(out, "fechado")
+		case "opened":
+			out = append(out, "reaberto")
+		}
+	}
+	if prev.SHA != "" && cur.SHA != "" && prev.SHA != cur.SHA {
+		out = append(out, "novo commit")
+	}
+	if n := cur.UserNotesCount - prev.UserNotesCount; n > 0 {
+		out = append(out, fmt.Sprintf("%d comentário(s) novo(s)", n))
+	}
+	switch {
+	case !prev.HasConflicts && cur.HasConflicts:
+		out = append(out, "conflito com a branch de destino")
+	case prev.HasConflicts && !cur.HasConflicts:
+		out = append(out, "conflito resolvido")
+	}
+	switch {
+	case prev.BlockingDiscussionsResolved && !cur.BlockingDiscussionsResolved:
+		out = append(out, "threads abertas")
+	case !prev.BlockingDiscussionsResolved && cur.BlockingDiscussionsResolved:
+		out = append(out, "threads resolvidas")
+	}
+	switch {
+	case prev.ApprovalsLeft > 0 && cur.ApprovalsLeft == 0:
+		out = append(out, "aprovado")
+	case cur.ApprovalsLeft > prev.ApprovalsLeft:
+		out = append(out, "aprovação removida")
+	}
+	switch {
+	case prev.Draft && !cur.Draft:
+		out = append(out, "saiu de draft")
+	case !prev.Draft && cur.Draft:
+		out = append(out, "voltou para draft")
+	}
+	return out
+}
+
 func (s *MRStatus) Ready() bool {
 	return s != nil && s.State == "opened" && s.DetailedMergeStatus == "mergeable" && len(s.Problems()) == 0
 }
 
 func (c *Client) MRStatus(ctx context.Context, projectID, iid int) (*MRStatus, error) {
+	return c.mrStatus(ctx, fmt.Sprint(projectID), iid)
+}
+
+// MRStatusByPath lê o MR pelo caminho do projeto ("grupo/repo") — para o MR
+// que já saiu das listas de abertos (mergeado/fechado) e do qual a sessão só
+// guardou o link.
+func (c *Client) MRStatusByPath(ctx context.Context, project string, iid int) (*MRStatus, error) {
+	return c.mrStatus(ctx, url.PathEscape(project), iid)
+}
+
+// MRFromURL extrai projeto e número do link web de um MR
+// (https://host/grupo/repo/-/merge_requests/123).
+func MRFromURL(webURL string) (project string, iid int, ok bool) {
+	u, err := url.Parse(webURL)
+	if err != nil {
+		return "", 0, false
+	}
+	proj, rest, found := strings.Cut(strings.Trim(u.Path, "/"), "/-/merge_requests/")
+	if !found || proj == "" {
+		return "", 0, false
+	}
+	rest, _, _ = strings.Cut(rest, "/")
+	n, err := strconv.Atoi(rest)
+	if err != nil || n <= 0 {
+		return "", 0, false
+	}
+	return proj, n, true
+}
+
+// JiraKeyOfMR devolve a task do título do MR ("grupo/repo", número).
+func (c *Client) JiraKeyOfMR(ctx context.Context, project string, iid int) (string, error) {
+	var mr MR
+	if err := c.get(ctx, fmt.Sprintf("/projects/%s/merge_requests/%d", url.PathEscape(project), iid), nil, &mr); err != nil {
+		return "", err
+	}
+	if k := mr.JiraKey(); k != "" {
+		return k, nil
+	}
+	return "", fmt.Errorf("%s!%d: título do MR sem task", project, iid)
+}
+
+func (c *Client) mrStatus(ctx context.Context, project string, iid int) (*MRStatus, error) {
 	var st MRStatus
-	base := fmt.Sprintf("/projects/%d/merge_requests/%d", projectID, iid)
+	base := fmt.Sprintf("/projects/%s/merge_requests/%d", project, iid)
 	if err := c.get(ctx, base, nil, &st); err != nil {
 		return nil, err
 	}
@@ -97,18 +164,6 @@ func (c *Client) MRStatus(ctx context.Context, projectID, iid int) (*MRStatus, e
 	}
 	if c.get(ctx, base+"/approvals", nil, &ap) == nil {
 		st.ApprovalsLeft = ap.ApprovalsLeft
-	}
-	if st.CI() == "failed" {
-		var jobs []struct {
-			Name  string `json:"name"`
-			Stage string `json:"stage"`
-		}
-		q := url.Values{"scope[]": {"failed"}, "per_page": {"20"}}
-		if c.get(ctx, fmt.Sprintf("/projects/%d/pipelines/%d/jobs", projectID, st.HeadPipeline.ID), q, &jobs) == nil {
-			for _, j := range jobs {
-				st.FailedJobs = append(st.FailedJobs, j.Name)
-			}
-		}
 	}
 	st.At = time.Now()
 	return &st, nil

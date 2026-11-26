@@ -7,6 +7,7 @@ import (
 
 	"github.com/timmers/wmonit/internal/herdr"
 	"github.com/timmers/wmonit/internal/hub"
+	"github.com/timmers/wmonit/internal/wsctl"
 )
 
 const hubStale = 30 * time.Minute
@@ -41,16 +42,41 @@ func (m Model) confirmTrustCmd(agent string, keys []string) tea.Cmd {
 }
 
 func (m Model) updateTrust(msg trustProbeMsg) (tea.Model, tea.Cmd) {
+	label, held := m.sui.heldAlert[msg.agent]
+	delete(m.sui.heldAlert, msg.agent)
 	if len(msg.keys) == 0 {
 		delete(m.sui.trust, msg.agent)
+		if held {
+			return m, m.blockedAlert(label)
+		}
 		return m, nil
 	}
-	if msg.agent == hub.HubAgent {
-		m.sui.info = dim.Render("confirmando a pasta das pendências no Claude…")
+	if m.autoTrust(msg.agent) {
+		m.sui.info = dim.Render("confirmando a pasta no Claude de " + msg.agent + "…")
 		return m, m.confirmTrustCmd(msg.agent, msg.keys)
 	}
 	m.sui.trust[msg.agent] = msg.keys
 	return m, nil
+}
+
+// blockedAlert avisa que o Claude do workspace espera uma resposta.
+func (m Model) blockedAlert(label string) tea.Cmd {
+	return m.notify("wmonit — "+label, "precisa de você (permissão ou pergunta)", "request")
+}
+
+// autoTrust diz se a pasta do agent pode ser confirmada sem o usuário: a do
+// agent das pendências e os worktrees que o próprio wmonit criou. Pasta de
+// fora continua esperando o a.
+func (m Model) autoTrust(agent string) bool {
+	if agent == hub.HubAgent {
+		return true
+	}
+	for _, s := range m.sess.Sessions {
+		if s.Active() && s.Agent == agent && s.OwnsWorktree() && wsctl.Within(s.Worktree, m.cfg.Claude.WorktreesDir) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) probeBlocked(a herdr.Agent, old string, seen bool) tea.Cmd {
@@ -61,8 +87,8 @@ func (m *Model) probeBlocked(a herdr.Agent, old string, seen bool) tea.Cmd {
 	if seen && old == herdr.StatusBlocked {
 		return nil
 	}
-	if a.Name != hub.HubAgent && m.agentOwner(a) == "" {
-		return nil
+	if a.Name == "" || (a.Name != hub.HubAgent && m.agentOwner(a) == "") {
+		return nil // sem nome não dá para ler a tela do agent
 	}
 	return m.trustProbeCmd(a.Name)
 }

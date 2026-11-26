@@ -75,6 +75,16 @@ type AgentSession struct {
 	Value  string `json:"value"`
 }
 
+// Key identifica o agent entre leituras: o nome, ou o pane quando o agent
+// não tem nome (Claude aberto à mão no herdr). Vários agents sem nome
+// dividiriam a chave "" e o status de um vazaria para o outro.
+func (a Agent) Key() string {
+	if a.Name != "" {
+		return a.Name
+	}
+	return "pane:" + a.PaneID
+}
+
 func (a Agent) SessionID() string {
 	if a.Session == nil || a.Session.Kind != "id" {
 		return ""

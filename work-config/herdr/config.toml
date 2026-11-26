@@ -1,0 +1,51 @@
+onboarding = false
+
+[theme]
+name = "catppuccin"
+
+auto_switch = false
+[terminal]
+default_shell = 'C:\Users\mtimmers\AppData\Local\Programs\Git\usr\bin\bash.exe'
+shell_mode = "login"
+new_cwd = "follow"
+
+[keys]
+prefix = "ctrl+s"
+split_vertical = ["prefix+|", "prefix+shift+backslash", "prefix+v"]
+split_horizontal = "prefix+minus"
+new_tab = "prefix+c"
+navigate_workspace_up = ["up", "k"]
+navigate_workspace_down = ["down", "j"]
+navigate_pane_up = "shift+k"
+navigate_pane_down = "shift+j"
+# Padrao e ctrl+v global (so serve para sessao remota) e engolia o ctrl+v do nvim;
+# so aceita tecla direta (prefix+... e invalido)
+remote_image_paste = "ctrl+alt+v"
+
+[ui]
+accent = "#cba6f7"
+# "native" usa o cursor do Windows Terminal (barra); "auto" desenha um bloco no Windows
+host_cursor = "native"
+tab_bar_position = "top"
+tab_bar_right = [
+  { type = "datetime", format = "%H:%M  %d/%m" },
+]
+
+status_indicators = "symbols"
+[ui.toast]
+delivery = "system"
+
+[[keys.command]]
+key = "prefix+m"
+type = "plugin_action"
+command = "wmonit.open"
+description = "wmonit"
+
+[[keys.command]]
+key = "prefix+a"
+type = "plugin_action"
+command = "wmonit.next"
+description = "Vai para o próximo workspace que espera você"
+
+[ui.sidebar.spaces]
+rows = [["state_icon", "workspace"], [{ token = "$wm_ahead", fg = "#a6e3a1" }, { token = "$wm_behind", fg = "#f38ba8" }, { token = "$wm_add", fg = "#a6e3a1", dim = true }, { token = "$wm_del", fg = "#f38ba8", dim = true }]]

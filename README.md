@@ -55,6 +55,23 @@ arquivo): `WMONIT_GITLAB_URL`, `WMONIT_GITLAB_TOKEN`, `WMONIT_JIRA_URL`,
 ./wmonit
 ```
 
+O wmonit roda como servidor em segundo plano (`wmonit serve`): é ele quem
+busca GitLab/Jira, toca os lembretes e executa os pedidos de `wmonit ws`,
+`wmonit tasks` e do MCP. O `./wmonit` só conecta este terminal a ele — sobe o
+servidor se não estiver rodando, e `q`/`ctrl+c` desconecta sem parar nada.
+Abrir em outro terminal desconecta o anterior; o editor (`ctrl+e`, `e` na
+ajuda) abre no terminal conectado. `--demo` continua rodando neste terminal,
+sem servidor.
+
+| Comando                 | Ação                                         |
+| ----------------------- | -------------------------------------------- |
+| `wmonit server start`   | Inicia o servidor em segundo plano           |
+| `wmonit server stop`    | Encerra o servidor                           |
+| `wmonit server restart` | Reinicia o servidor (depois de um build novo) |
+| `wmonit server status`  | Mostra se o servidor está rodando            |
+
+O log do servidor fica em `server.log`, na pasta de dados.
+
 | Tecla            | Ação                                  |
 | ---------------- | ------------------------------------- |
 | `1`–`6` / `tab`  | troca de aba (Hoje, Desempenho, GitLab, Jira, Tarefas, Workspaces) |
@@ -104,7 +121,8 @@ ao chegar a hora, o wmonit dispara uma **notificação de desktop** (toast no
 Windows, notify-send no Linux).
 
 Um marcador `!alta`, `!critica`, `!media` ou `!baixa` (em qualquer posição do
-texto) define a **prioridade** — exibida como selo na lista. Tarefas de
+texto) define a **prioridade** — exibida como selo na lista. Sem marcador, a
+palavra `urgente` ou `importante` no texto já marca a tarefa como **alta**. Tarefas de
 prioridade **alta ou crítica** com horário recebem **alertas constantes**: a
 partir da hora marcada, o wmonit re-notifica a cada verificação (a cada 30s)
 até você marcar a tarefa como concluída, em vez do aviso único das demais.
@@ -147,13 +165,44 @@ na pasta do trabalho. O wmonit cria, acompanha e fecha esses workspaces, e
 conversa com o Claude de cada um sem você sair da lista. Funciona no Linux e no
 Windows; o herdr precisa estar aberto.
 
+O herdr usado sai de `[herdr] backend` na config:
+
+| `backend`       | O que usa                                                                 |
+| --------------- | ------------------------------------------------------------------------- |
+| `tui` (padrão)  | o herdr de terminal (`herdr`), com plugin, popup e sidebar com os tokens `$wm_*` |
+| `app`           | a janela Herdr app (`herdr-app`) com o herdr-core (`hc`): cada tarefa vira um space |
+
+No `app` a janela precisa estar aberta para criar, focar e fechar workspaces; o
+Claude de cada tarefa é um terminal do herdr-core com o nome do agent. Não há
+popup nem eventos (o wmonit consulta a cada 3 s), e `wmonit ws open` sem
+workspace abre a criação numa aba nova da janela. Os tokens de cada tarefa
+(status do Jira, MR, o que falta no MR) ficam em `herdr-app-meta.json`, na
+pasta de dados: o `wmonit ws info/list` e os mods do Herdr app leem dali.
+
+Mods do Herdr app (em `~/.config/herdr-app`, layout `wmonit`):
+
+| Mod              | O que faz                                                                 |
+| ---------------- | ------------------------------------------------------------------------- |
+| `wmonit-pending` | Botão **Sem workspace** ao lado de Files/Changes: reviews, MRs e issues sem workspace (`wmonit ws pending --json`); clique abre a criação no wmonit, ↗ abre no navegador |
+| `wmonit-today`   | Seção **Hoje** na sidebar, abaixo de Agents: tarefas pendentes (`wmonit today --json`), atrasadas em vermelho; círculo conclui, + adiciona (`wmonit tasks add/done`) |
+| `tabs-wmonit`    | Cópia da barra de abas com os botões dos painéis                          |
+| `spaces-wmonit`  | Cópia da sidebar de spaces: o botão direito abre o `menu-wmonit`          |
+| `menu-wmonit`    | Cópia do menu: no space que é tarefa do wmonit, Adormecer, Enviar (ship), Anotar, Arquivar e Remover |
+| `wmonit-actions` | Popup da ação escolhida no menu (`wmonit ws ship/sleep/archive/remove/note`); ship, arquivar e remover pedem um clique de confirmação |
+
+`app_bin`/`core_bin` apontam os executáveis quando não estão no PATH nem em
+`%LOCALAPPDATA%\Programs`.
+
 **Criar um workspace:**
 
 - Nas abas GitLab/Jira, `c` no item selecionado. Uma issue ganha um
   **worktree** com uma branch nova (`branch_prefix` + chave, editável no
   formulário), criada a partir do default do remoto; um MR usa a branch
   existente. O MR de outra pessoa que aguarda seu review já vem em modo
-  **revisão** (o Claude só analisa e entrega um parecer).
+  **revisão** (o Claude roda o `/review-theirs` e entrega um parecer); o seu
+  MR com threads abertas já vem em **aplicar review**. Se já houver um
+  workspace na mesma branch, o wmonit aponta para ele em vez de criar outro
+  — peça ao agent dele.
 - Na aba Workspaces, `n` cria um workspace **livre**, direto na pasta do
   repositório, sem worktree próprio.
 - `wmonit --open <chave ou link>` abre direto o formulário de uma issue ou MR
@@ -191,12 +240,17 @@ título da janela mostra quantos precisam de você. Workspaces do herdr que não
 são de nenhuma tarefa aparecem em "Outros" e podem ser **adotados**.
 
 **Sidebar do herdr:** o wmonit publica em cada workspace os tokens
-`$wm_task`, `$wm_jira`, `$wm_mr`, `$wm_ci`, `$wm_git` e `$wm_todo`. Para vê-los
-na sidebar, adicione ao `config.toml` do herdr:
+`$wm_task`, `$wm_jira`, `$wm_mr` e `$wm_todo`, mais os números do git da
+tarefa: `$wm_ahead` (`↑N`, commits que a base não tem), `$wm_behind` (`↓N`,
+commits da base que a branch não tem) e `$wm_add`/`$wm_del` (`+N`/`-N`, linhas
+alteradas no working tree). A base é a branch de integração mais próxima
+(`upstream/develop` antes do `origin`, que costuma ser o fork defasado); o
+`↓` reflete o último `git fetch`. Token zerado fica vazio e some da linha.
+Para vê-los na sidebar, com cor, adicione ao `config.toml` do herdr:
 
 ```toml
 [ui.sidebar.spaces]
-rows = [["state_icon", "workspace"], ["branch", "git_status"], ["$wm_jira", "$wm_mr", "$wm_ci"], ["$wm_todo"]]
+rows = [["state_icon", "workspace"], [{ token = "$wm_ahead", fg = "#a6e3a1" }, { token = "$wm_behind", fg = "#f38ba8" }, { token = "$wm_add", fg = "#a6e3a1", dim = true }, { token = "$wm_del", fg = "#f38ba8", dim = true }]]
 ```
 
 **Pendências:** a primeira linha é um agent dedicado (workspace `wmonit`)
@@ -214,7 +268,7 @@ com a `#CHAVE`, descrição com o link da issue e sua explicação; `draft_mr` e
 que já existe, e move a issue no Jira para `review_transition`. Ao criar um
 workspace de issue, ela vai para `start_transition`. Workspaces cujo MR foi
 mergeado/fechado ou cuja issue foi resolvida ganham um aviso 🧹; `C` mostra
-quais são e, apertado de novo, conclui todos.
+quais são e, apertado de novo, remove todos.
 
 `?` abre um popup com todos os atalhos e a config em uso (aba 2; `e` edita o
 arquivo e recarrega ao sair).
@@ -226,13 +280,18 @@ Na aba Workspaces:
 - `a` — abre o workspace no herdr · `p` — manda uma mensagem ao Claude dele
   (sobe um Claude novo se não houver) · `x` — manda `esc` (interrompe).
 - `i` — pede a análise de pendências.
-- `s` — entrega (push, MR, Jira) · `C` — limpa os que já terminaram.
+- `s` — entrega (push, MR, Jira) · `C` — remove os que já terminaram.
 - `L` — liga o workspace a uma issue do Jira ou a um MR (`/` filtra) · `u` —
   adota um workspace de fora · `w` — reabre um workspace que foi fechado.
 - `v` — diff contra a branch base · `o` — abre a issue/MR no navegador.
-- `f` — conclui: fecha o workspace e remove o worktree (recusa se houver
-  mudanças não commitadas; `F` força). A branch continua no repositório.
-- `d`/`D` — o mesmo, e tira o workspace da lista.
+- Fechar o workspace no próprio herdr mantém a sessão ativa e o worktree:
+  `w` reabre na mesma conversa e atualiza a branch por fast-forward (se não
+  houver mudanças locais). Numa revisão, o wmonit guarda o commit revisado ao
+  ver o workspace fechar: quando o autor sobe ajustes, a linha mostra 🔄 e
+  chega uma notificação; `w` então pede a re-revisão ao Claude.
+- `d` — remove: fecha o workspace, remove o worktree e tira da lista (recusa
+  se houver mudanças não commitadas; `D` força). A branch continua no
+  repositório.
 
 ### Configuração por repositório (`.wmonit.toml`)
 
@@ -242,7 +301,7 @@ Um `.wmonit.toml` na raiz do repositório ajusta os workspaces dele:
 setup = ["cp ../.env .env", "npm ci"]   # roda na aba terminal ao criar
 model = "sonnet"                        # modelo padrão do Claude
 permission_mode = "acceptEdits"
-editor = "nvim ."
+editor = "nvim"
 target_branch = "develop"               # destino do MR aberto com s
 template = "Rode npm test antes de commitar."
 
@@ -274,6 +333,17 @@ description = "wmonit"
 `wmonit herdr-plugin uninstall` desliga; `wmonit herdr-plugin manifest`
 mostra o manifesto gerado.
 
+### Agir de dentro do workspace
+
+`wmonit ws info|sleep|remove [workspace] [--json] [--discard]` age sobre o
+workspace do terminal onde roda (`HERDR_WORKSPACE_ID`, senão a pasta) ou o
+nomeado (label, chave do Jira ou MR):
+
+- `info` — tarefa, Jira e MR com status (os tokens publicados no herdr) e git;
+- `sleep` / `remove` — o mesmo da tecla `d`. O pedido vai para
+  `pedidos-ws/` e o wmonit aberto o executa, único a gravar `sessions.json`.
+  Sem wmonit aberto, `sleep` fecha direto no herdr e `remove` recusa.
+
 Os workspaces ficam em `~/.local/share/wmonit/sessions.json`. Configure a pasta
 de fontes, os worktrees e o Claude em `[claude]`, e o herdr em `[herdr]`
 (`session` usa uma sessão nomeada; `events`, `metadata` e `notify` ligam e
@@ -289,3 +359,47 @@ WMONIT_HERDR_IT=wmt WMONIT_HERDR_IT_PROMPT=1 go test ./internal/hub -run TestRea
 
 O segundo também confirma a pasta no Claude, entrega a tarefa, fecha e reabre o
 workspace conferindo que a conversa foi retomada.
+
+## Integração com o Claude Code e o herdr
+
+O wmonit continua o único a gravar `sessions.json` e `tasks.json`: o que vem
+de fora e muda sessão ou tarefa vira pedido em `pedidos-ws/`, executado pelo
+wmonit aberto. Leituras vão direto aos arquivos.
+
+| Comando | O que faz |
+| ------- | --------- |
+| `wmonit ws info\|list [--json]` | Mostra o workspace / lista os ativos, os que esperam você primeiro |
+| `wmonit ws note [ws] -m "..."`, `ws notes [ws]` | Anota o que foi feito/decidido na tarefa (`notas/<CHAVE>.md`) |
+| `wmonit ws open <chave\|link>` | Foca o workspace da tarefa ou abre a criação no popup |
+| `wmonit ws create <chave\|link> [--repo r] [--mode m] [-m "nota"] [--no-send]` | Cria o workspace da tarefa no wmonit aberto, como o formulário (chamado entra no modo de análise sozinho; issue sem MR exige `--repo`) |
+| `wmonit ws ship\|sleep\|remove [ws]` | Envia a branch e cria/atualiza o MR / adormece / remove |
+| `wmonit ws event stop\|notify\|prompt` | Recebe os hooks do Claude Code (JSON na entrada) |
+| `wmonit today [--json]` | Retrato do GitLab/Jira (`hoje.json`, gravado pelo wmonit aberto) e tarefas pendentes |
+| `wmonit tasks [list\|add\|done] [texto]` | Lista, adiciona ou conclui tarefa manual |
+| `wmonit mcp` | Servidor MCP (stdio) com as mesmas operações como ferramentas `wmonit_*` |
+| `wmonit herdr-action next` | Foca o próximo workspace que espera você (tecla no herdr) |
+
+As notas da tarefa entram no contexto do Claude quando a tarefa ganha um
+workspace novo, e o relatório do dia (`g`) mostra os commits e as notas de
+cada tarefa no dia.
+
+**Fila de atenção** (`atencao/`): o hook `stop` grava a última frase do
+Claude, o `notify` o pedido de permissão/pergunta, o `prompt` limpa; o wmonit
+grava as mudanças de MR e de status do Jira das tarefas. A fila junta isso ao
+estado do agent no herdr (blocked → done não visto → novidade de MR/Jira);
+o fim de vez só entra enquanto o herdr não marcou como visto.
+
+Para ligar no Claude Code (`~/.claude/settings.json` e MCP de usuário):
+
+```sh
+claude mcp add -s user wmonit -- C:/Fontes/wmonit/wmonit.exe mcp
+```
+
+```json
+"Stop":             [{"hooks": [{"type": "command", "command": "\"C:/Fontes/wmonit/wmonit.exe\" ws event stop",   "timeout": 10, "async": true}]}],
+"Notification":     [{"hooks": [{"type": "command", "command": "\"C:/Fontes/wmonit/wmonit.exe\" ws event notify", "timeout": 10, "async": true}]}],
+"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "\"C:/Fontes/wmonit/wmonit.exe\" ws event prompt", "timeout": 10, "async": true}]}]
+```
+
+Fora de um workspace do herdr de uma tarefa do wmonit, `ws event` não faz
+nada e sai com 0.

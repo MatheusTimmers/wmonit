@@ -27,7 +27,7 @@ func BuildContext(gl GitLabSource, ji JiraSource, template string, sess session.
 		URL:       sess.URL,
 		UserNote:  sess.UserNote,
 		Template:  template,
-		HasBranch: !sess.IsIssue() && sess.Kind != session.KindFree,
+		HasBranch: !sess.IsIssue() && sess.Kind != session.KindFree || sess.Mode == session.ModeApplyReview || sess.Mode == session.ModeSelfReview,
 	}
 	var notes []string
 	if mr != nil && gl != nil {
@@ -44,6 +44,12 @@ func BuildContext(gl GitLabSource, ji JiraSource, template string, sess session.
 	}
 	if mr == nil {
 		return ctx
+	}
+	if mr.TargetBranch != "" {
+		ctx.Base = mr.TargetBranch
+		if proj, _, ok := strings.Cut(mr.References.Full, "!"); ok && proj != "" {
+			ctx.Base += " no projeto " + proj
+		}
 	}
 	if issue != "" {
 		var b strings.Builder
@@ -62,6 +68,10 @@ func BuildContext(gl GitLabSource, ji JiraSource, template string, sess session.
 	return ctx
 }
 
+// FindMR devolve o MR do workspace. Workspace de MR fica preso ao próprio MR;
+// workspace de issue pega o MR da tarefa no mesmo repo — uma tarefa com MRs em
+// vários repos tem um workspace por repo. Só sem repo definido cai no primeiro
+// MR da tarefa.
 func FindMR(sess session.Session, mrs []gitlab.MR) *gitlab.MR {
 	if ref := sess.MRRef(); ref != "" {
 		for i := range mrs {
@@ -69,6 +79,7 @@ func FindMR(sess session.Session, mrs []gitlab.MR) *gitlab.MR {
 				return &mrs[i]
 			}
 		}
+		return nil
 	}
 	issue := sess.IssueKey()
 	if issue == "" {
@@ -82,7 +93,7 @@ func FindMR(sess session.Session, mrs []gitlab.MR) *gitlab.MR {
 		if strings.EqualFold(mrs[i].Project(), sess.Service) {
 			return &mrs[i]
 		}
-		if fallback == nil {
+		if fallback == nil && sess.Service == "" {
 			fallback = &mrs[i]
 		}
 	}
@@ -105,6 +116,12 @@ func TaskText(ctx claude.TaskContext, sess session.Session) string {
 		return claude.FreePrompt(sess.Service, sess.UserNote)
 	case sess.IsReview():
 		return claude.ReviewMRPrompt(ctx)
+	case sess.Mode == session.ModeApplyReview:
+		return claude.ApplyReviewPrompt(ctx)
+	case sess.Mode == session.ModeSelfReview:
+		return claude.SelfReviewPrompt(ctx)
+	case sess.Mode == session.ModeTicket:
+		return claude.TicketPrompt(ctx)
 	}
 	return claude.AgentPrompt(ctx)
 }

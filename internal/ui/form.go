@@ -26,6 +26,9 @@ type createForm struct {
 	model   string
 	note    string
 	action  string
+	// noteField é o campo "O que fazer": o ctrl+e dele é tratado aqui, não
+	// pelo huh, para o editor abrir no terminal conectado ao servidor.
+	noteField *huh.Text
 }
 
 func (m Model) openCreateForm(p *pendingSession) (tea.Model, tea.Cmd) {
@@ -70,13 +73,21 @@ func (m Model) openCreateForm(p *pendingSession) (tea.Model, tea.Cmd) {
 				return nil
 			}))
 	}
-	if p.sess.Kind == session.KindMR {
+	if p.sess.Kind != session.KindFree {
+		modes := []huh.Option[string]{huh.NewOption("desenvolvimento (implementa na branch)", session.ModeImplement)}
+		if p.sess.Kind == session.KindMR {
+			modes = append(modes, huh.NewOption("revisar MR de outra pessoa (só reporta)", session.ModeReview))
+		}
+		if p.sess.Kind == session.KindIssue {
+			modes = append(modes, huh.NewOption("analisar chamado do suporte (propõe próximos passos, só reporta)", session.ModeTicket))
+		}
+		modes = append(modes,
+			huh.NewOption("aplicar comentários do revisor no meu MR (/mr-comments-apply)", session.ModeApplyReview),
+			huh.NewOption("revisar meu trabalho antes do MR (/review-mine, só reporta)", session.ModeSelfReview),
+		)
 		fields = append(fields, huh.NewSelect[string]().
 			Title("Modo").
-			Options(
-				huh.NewOption("desenvolvimento (trabalhar no MR)", session.ModeImplement),
-				huh.NewOption("revisão (só revisa e reporta)", session.ModeReview),
-			).
+			Options(modes...).
 			Value(&f.mode))
 	}
 
@@ -90,11 +101,13 @@ func (m Model) openCreateForm(p *pendingSession) (tea.Model, tea.Cmd) {
 	if p.sess.Kind == session.KindFree {
 		noteTitle += " (a primeira linha vira o título; vazio = só abre)"
 	}
-	fields = append(fields, huh.NewText().
+	f.noteField = huh.NewText().
 		Title(noteTitle).
 		Description("alt+enter quebra linha · ctrl+e abre no editor").
 		Lines(6).
-		Value(&f.note))
+		ExternalEditor(false).
+		Value(&f.note)
+	fields = append(fields, f.noteField)
 
 	fields = append(fields, huh.NewSelect[string]().
 		Title("Ao criar").
@@ -135,6 +148,9 @@ func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mode = modeNormal
 		return m, nil
 	}
+	if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+e" && f.form.GetFocusedField() == f.noteField {
+		return m, editNoteCmd(m.cfg, m.exec, f.note)
+	}
 	next, cmd := f.form.Update(msg)
 	if hf, ok := next.(*huh.Form); ok {
 		f.form = hf
@@ -161,7 +177,7 @@ func (m Model) submitForm(f *createForm) (tea.Model, tea.Cmd) {
 	if p.createBranch {
 		p.sess.Branch = strings.TrimSpace(f.branch)
 	}
-	if p.sess.Kind == session.KindMR {
+	if p.sess.Kind != session.KindFree {
 		p.sess.Mode = f.mode
 	}
 	return m.launchCreate(p, f.action == actionSend)

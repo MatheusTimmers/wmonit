@@ -31,6 +31,13 @@ type Herdr interface {
 	Read(agent string, lines int) (string, error)
 }
 
+// Backend é o herdr escolhido na config (TUI ou app), com a lista de
+// workspaces que a linha de comando usa.
+type Backend interface {
+	Herdr
+	Workspaces() ([]herdr.Workspace, error)
+}
+
 const (
 	TabTerminal = "terminal"
 	TabClaude   = "claude"
@@ -117,6 +124,13 @@ func Reconcile(sess *session.Session, snap Snapshot) bool {
 		ws, ok = snap.WorkspaceByLabel(sess.Label)
 	}
 	if !ok {
+		if before.Workspace != "" && sess.IsReview() && sess.OwnsWorktree() {
+			// revisão fechada no herdr: guarda o commit revisado para avisar
+			// quando o autor subir ajustes e para a re-revisão no w.
+			if sha := worktree.Head(sess.Worktree); sha != "" {
+				sess.ReviewedSHA, sess.NotifiedSHA = sha, ""
+			}
+		}
 		sess.Workspace, sess.Agent = "", ""
 		return before != *sess
 	}
@@ -206,7 +220,7 @@ func Open(h Herdr, snap Snapshot, sess session.Session, o OpenOpts) (session.Ses
 
 func EnsureAgent(h Herdr, snap Snapshot, sess *session.Session, args []string) (name string, started bool, err error) {
 	if sess.Workspace == "" {
-		return "", false, errors.New("workspace fechado — abra de novo com w")
+		return "", false, errors.New("workspace fechado — abra de novo com a")
 	}
 	if a, ok := snap.AgentIn(sess.Workspace); ok {
 		return a.Name, false, nil

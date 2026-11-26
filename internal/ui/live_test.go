@@ -1,15 +1,21 @@
 package ui
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/timmers/wmonit/internal/claude"
 	"github.com/timmers/wmonit/internal/config"
 	"github.com/timmers/wmonit/internal/demo"
+	"github.com/timmers/wmonit/internal/gitlab"
+	"github.com/timmers/wmonit/internal/herdr"
 	"github.com/timmers/wmonit/internal/hub"
 	"github.com/timmers/wmonit/internal/session"
 )
@@ -29,11 +35,14 @@ func TestMRStatusAndMetadata(t *testing.T) {
 	mm, metaCmd := m.Update(cmd())
 	m = mm.(Model)
 	st := m.live.mrStatus["backoffice!412"]
-	if st == nil || st.CI() != "failed" {
+	if st == nil || !st.HasConflicts {
 		t.Fatalf("status = %+v", m.live.mrStatus)
 	}
-	if out := m.render(); !strings.Contains(out, "CI falhou (test-integration)") {
-		t.Fatalf("a linha deveria mostrar o CI quebrado:\n%s", out)
+	if out := m.render(); !strings.Contains(out, "conflito com a branch de destino") {
+		t.Fatalf("a linha deveria mostrar o conflito:\n%s", out)
+	}
+	if out := m.render(); strings.Contains(out, "CI") {
+		t.Fatalf("o CI do GitLab não é usado e não aparece:\n%s", out)
 	}
 	if metaCmd == nil {
 		t.Fatal("status novo deveria publicar metadata")
@@ -41,7 +50,7 @@ func TestMRStatusAndMetadata(t *testing.T) {
 	mm, _ = m.Update(metaCmd())
 	m = mm.(Model)
 	ws, _ := hub.Poll(h).Workspace("w1")
-	if ws.Tokens["wm_task"] != "ROT-512" || ws.Tokens["wm_mr"] != "backoffice!412" || ws.Tokens["wm_ci"] != "✗ CI" || !strings.Contains(ws.Tokens["wm_todo"], "CI falhou") {
+	if ws.Tokens["wm_task"] != "ROT-512" || ws.Tokens["wm_mr"] != "backoffice!412" || ws.Tokens["wm_ci"] != "" || !strings.Contains(ws.Tokens["wm_todo"], "conflito") {
 		t.Fatalf("tokens = %v", ws.Tokens)
 	}
 	if m.publishMeta() != nil {
@@ -57,8 +66,13 @@ func TestShipKey(t *testing.T) {
 		}
 	}
 	m, cmd := press(t, m, runes("s"))
-	if cmd == nil || !strings.Contains(m.sui.info, "entregando") {
-		t.Fatalf("s deveria entregar: %q", m.sui.info)
+	if cmd != nil || m.mode != modePicking || m.sui.pick.purpose != pickAction {
+		t.Fatalf("s deveria abrir o menu de entrega: %+v", m.sui.pick)
+	}
+	m, _ = press(t, m, runes("j"))
+	m, cmd = press(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || m.mode != modeNormal || !strings.Contains(m.sui.info, "entregando") {
+		t.Fatalf("entregar no menu deveria entregar: %q", m.sui.info)
 	}
 	msg := cmd()
 	sm, ok := msg.(shippedMsg)
@@ -71,7 +85,7 @@ func TestShipKey(t *testing.T) {
 	}
 }
 
-func TestCleanStaleNeedsConfirmation(t *testing.T) {
+func TestCleanStaleFromRemoveMenu(t *testing.T) {
 	sessions := []session.Session{{
 		ID: "ROT-498-x", Key: "ROT-498", Issue: "ROT-498", MR: "hades!9460", Service: "hades",
 		Kind: session.KindIssue, Label: "rot-498", Status: session.StatusActive,
@@ -80,18 +94,48 @@ func TestCleanStaleNeedsConfirmation(t *testing.T) {
 	if out := m.render(); !strings.Contains(out, "🧹 1 workspace") {
 		t.Fatalf("deveria avisar do MR mergeado:\n%s", out)
 	}
-	m, cmd := press(t, m, runes("C"))
-	if cmd != nil || !m.sui.confirmClean || !strings.Contains(m.sui.info, "rot-498") {
-		t.Fatalf("primeiro C só confirma: %q", m.sui.info)
+	for i, r := range m.wsRows() {
+		if r.kind == rowSession {
+			m.cursor = i
+		}
 	}
-	m, _ = press(t, m, runes("j"))
-	if m.sui.confirmClean {
-		t.Fatal("outra tecla cancela a confirmação")
+	m, cmd := press(t, m, runes("d"))
+	if cmd != nil || m.mode != modePicking || !strings.Contains(m.render(), "rot-498") {
+		t.Fatalf("d só abre o menu: %+v", m.sui.pick)
 	}
-	m, _ = press(t, m, runes("C"))
-	m, cmd = press(t, m, runes("C"))
+	m, cmd = press(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if cmd != nil || m.mode != modeNormal {
+		t.Fatal("esc fecha o menu sem remover")
+	}
+	m, _ = press(t, m, runes("d"))
+	m = selectAction(t, m, actClean)
+	m, cmd = press(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
-		t.Fatal("segundo C deveria concluir")
+		t.Fatal("limpar os finalizados deveria remover")
+	}
+}
+
+func TestOpenAsksBetweenIssueAndMR(t *testing.T) {
+	sessions := []session.Session{{
+		ID: "ROT-498-x", Key: "ROT-498", Issue: "ROT-498", MR: "hades!9460", Service: "hades",
+		Kind: session.KindIssue, Label: "rot-498", Status: session.StatusActive,
+	}}
+	m, _ := newWorkspaceModel(t, config.Config{Jira: config.Jira{URL: "https://jira"}}, sessions)
+	for i, r := range m.wsRows() {
+		if r.kind == rowSession {
+			m.cursor = i
+		}
+	}
+	m, cmd := press(t, m, runes("o"))
+	if cmd != nil || m.mode != modePicking || m.sui.pick.purpose != pickURL || len(m.sui.pick.values) != 2 {
+		t.Fatalf("o deveria perguntar entre issue e MR: %+v", m.sui.pick)
+	}
+	if v := m.sui.pick.values; v[0] != "https://jira/browse/ROT-498" || !strings.Contains(v[1], "9460") {
+		t.Fatalf("destinos = %v", v)
+	}
+	m, _ = press(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.mode != modeNormal {
+		t.Fatal("esc volta")
 	}
 }
 
@@ -126,7 +170,8 @@ func TestOpenTarget(t *testing.T) {
 	}
 }
 
-func TestUsageShownInRow(t *testing.T) {
+// O uso do Claude sai da lista (fica no detalhe): só o texto do detalhe o traz.
+func TestUsageOnlyInDetail(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
 	id := claude.NewSessionID()
@@ -150,9 +195,92 @@ func TestUsageShownInRow(t *testing.T) {
 	}
 	mm, _ := m.Update(cmd())
 	m = mm.(Model)
-	if out := m.render(); !strings.Contains(out, "1 pedido(s) · 2k tokens · US$ 0.02") {
-		t.Fatalf("linha sem o uso:\n%s", out)
+	if out := m.render(); strings.Contains(out, "pedido(s)") {
+		t.Fatalf("uso do Claude voltou para a lista:\n%s", out)
+	}
+	u, ok := m.live.usage["s1"]
+	if !ok || !strings.Contains(m.usageText(u.usage), "1 pedido(s) · 2k tokens · US$ 0.02") {
+		t.Fatalf("uso não lido para o detalhe: %+v", u)
 	}
 }
 
 var _ = demo.NewHerdr
+
+// Agents sem nome (Claude aberto à mão no herdr) não podem dividir o status:
+// um bloqueado entre ociosos notificava a cada leitura, sempre com o nome
+// da primeira sessão de Agent vazio.
+func TestUnnamedAgentsNotifyOnce(t *testing.T) {
+	sessions := []session.Session{
+		{ID: "a", Key: "ROT-1", Label: "rot-1", Workspace: "wA", Status: session.StatusActive},
+		{ID: "b", Key: "ROT-2", Label: "rot-2", Workspace: "wB", Status: session.StatusActive},
+	}
+	m, _ := newWorkspaceModel(t, config.Config{}, sessions)
+	snap := hub.Snapshot{
+		At:         time.Now(),
+		Workspaces: []herdr.Workspace{{ID: "wA", Label: "rot-1"}, {ID: "wB", Label: "rot-2"}},
+		Agents: []herdr.Agent{
+			{Kind: "claude", PaneID: "wA:p1", WorkspaceID: "wA", Status: herdr.StatusIdle},
+			{Kind: "claude", PaneID: "wB:p1", WorkspaceID: "wB", Status: herdr.StatusIdle},
+		},
+	}
+	m.applySnapshot(snap)
+	snap.Agents[0].Status = herdr.StatusBlocked
+	m.applySnapshot(snap)
+	if got := m.agentOwner(snap.Agents[0]); got != "rot-1" {
+		t.Fatalf("dono do agent sem nome = %q, esperado rot-1", got)
+	}
+	for i := 0; i < 3; i++ {
+		if m.sui.lastStatus["pane:wA:p1"] != herdr.StatusBlocked || m.sui.lastStatus["pane:wB:p1"] != herdr.StatusIdle {
+			t.Fatalf("status misturado: %v", m.sui.lastStatus)
+		}
+		old, seen := m.sui.lastStatus[snap.Agents[0].Key()]
+		if !seen || old != herdr.StatusBlocked {
+			t.Fatalf("leitura %d veria transição de novo (old=%q) → notificaria em loop", i, old)
+		}
+		m.applySnapshot(snap)
+	}
+}
+
+type pathStatusSource struct {
+	gitlabSource
+	asked []string
+}
+
+func (p *pathStatusSource) MRStatus(ctx context.Context, projectID, iid int) (*gitlab.MRStatus, error) {
+	return &gitlab.MRStatus{State: "opened"}, nil
+}
+
+func (p *pathStatusSource) MRStatusByPath(ctx context.Context, project string, iid int) (*gitlab.MRStatus, error) {
+	p.asked = append(p.asked, fmt.Sprintf("%s!%d", project, iid))
+	return &gitlab.MRStatus{State: "merged"}, nil
+}
+
+// MR de outra pessoa mergeado sai da fila de review: o status tem que ser
+// lido pelo link da sessão, senão o "pronto para merge" antigo fica e o 🧹
+// nunca aparece.
+func TestMergedReviewIsRefreshedByURL(t *testing.T) {
+	sessions := []session.Session{{
+		ID: "r", Key: "backoffice!2368", MR: "backoffice!2368", Kind: session.KindMR, Mode: session.ModeReview,
+		URL: "https://gitlab.x/Roteamento/backoffice/-/merge_requests/2368", Label: "backoffice-2368", Status: session.StatusActive,
+	}}
+	m, _ := newWorkspaceModel(t, config.Config{}, sessions)
+	src := &pathStatusSource{gitlabSource: m.glSrc}
+	m.glSrc = src
+	m.fetch.gl = &gitlab.Summary{}
+	m.live.mrStatus["backoffice!2368"] = &gitlab.MRStatus{State: "opened", DetailedMergeStatus: "mergeable", BlockingDiscussionsResolved: true}
+	cmd := m.fetchMRStatus()
+	if cmd == nil {
+		t.Fatal("deveria consultar o MR que saiu das listas")
+	}
+	mm, _ := m.Update(cmd())
+	m = mm.(Model)
+	if len(src.asked) != 1 || src.asked[0] != "Roteamento/backoffice!2368" {
+		t.Fatalf("consultas = %v", src.asked)
+	}
+	if items := m.staleItems(); len(items) != 1 {
+		t.Fatalf("deveria aparecer para limpar (🧹): %v", items)
+	}
+	if m.fetchMRStatus() != nil {
+		t.Fatal("estado final já lido não deveria ser consultado de novo")
+	}
+}

@@ -111,7 +111,7 @@ func TestStale(t *testing.T) {
 	open := gitlab.MR{IID: 2, Title: "algo #ABC-3"}
 	open.References.Full = "g/svc!2"
 	gl := &gitlab.Summary{Merged: []gitlab.MR{merged}, OpenMRs: []gitlab.MR{open}}
-	ji := &jira.Summary{Resolved: []jira.Issue{{Key: "ABC-2"}, {Key: "ABC-3"}}}
+	ji := &jira.Summary{Resolved: []jira.Issue{{Key: "ABC-2"}, {Key: "ABC-3"}}, Watched: []jira.Issue{{Key: "ABC-7"}}}
 	sessions := []session.Session{
 		{ID: "a", MR: "svc!1", Status: session.StatusActive},
 		{ID: "b", Issue: "ABC-2", Kind: session.KindIssue, Status: session.StatusActive},
@@ -119,6 +119,7 @@ func TestStale(t *testing.T) {
 		{ID: "d", MR: "svc!9", Status: session.StatusActive},
 		{ID: "e", MR: "svc!1", Status: session.StatusCompleted},
 		{ID: "f", MR: "svc!8", Status: session.StatusActive},
+		{ID: "g", Issue: "ABC-7", Kind: session.KindFree, Status: session.StatusActive},
 	}
 	statuses := map[string]*gitlab.MRStatus{"svc!8": {State: "closed"}}
 	got := Stale(sessions, gl, ji, statuses)
@@ -126,7 +127,7 @@ func TestStale(t *testing.T) {
 	for _, it := range got {
 		ids = append(ids, it.Session.ID+":"+it.Reason)
 	}
-	want := "a:MR svc!1 mergeado,b:issue ABC-2 resolvida,f:MR svc!8 fechado"
+	want := "a:MR svc!1 mergeado,b:issue ABC-2 resolvida,f:MR svc!8 fechado,g:issue ABC-7 resolvida"
 	if strings.Join(ids, ",") != want {
 		t.Fatalf("stale = %v", ids)
 	}
@@ -139,10 +140,10 @@ func TestTokens(t *testing.T) {
 		Session:    session.Session{Key: "ABC-1", Issue: "ABC-1", Kind: session.KindIssue},
 		JiraStatus: "Em Andamento",
 		MR:         &mr,
-		MRStatus:   &gitlab.MRStatus{State: "opened", HeadPipeline: &gitlab.Pipeline{Status: "failed"}, FailedJobs: []string{"lint"}, BlockingDiscussionsResolved: true},
+		MRStatus:   &gitlab.MRStatus{State: "opened", HasConflicts: true, BlockingDiscussionsResolved: true},
 	}
 	tok := Tokens(in)
-	if tok["wm_task"] != "ABC-1" || tok["wm_jira"] != "Em Andamento" || tok["wm_mr"] != "svc!5" || tok["wm_ci"] != "✗ CI" || tok["wm_todo"] != "CI falhou (lint)" || tok["wm_git"] != "" {
+	if tok["wm_task"] != "ABC-1" || tok["wm_jira"] != "Em Andamento" || tok["wm_mr"] != "svc!5" || tok["wm_ci"] != "" || tok["wm_todo"] != "conflito com a branch de destino" || tok["wm_git"] != "" {
 		t.Fatalf("tokens = %v", tok)
 	}
 	diff := TokensChanged(CurrentTokens(map[string]string{"wm_task": "ABC-1", "wm_git": "+1", "outro": "x"}), tok)
@@ -155,8 +156,8 @@ func TestTokens(t *testing.T) {
 	if _, ok := diff["outro"]; ok {
 		t.Errorf("token de outra fonte não é nosso: %v", diff)
 	}
-	ready := Tokens(MetaInput{Session: session.Session{MR: "svc!5"}, MRStatus: &gitlab.MRStatus{State: "opened", DetailedMergeStatus: "mergeable", BlockingDiscussionsResolved: true, HeadPipeline: &gitlab.Pipeline{Status: "success"}}})
-	if ready["wm_todo"] != "pronto para merge" || ready["wm_ci"] != "✓ CI" {
+	ready := Tokens(MetaInput{Session: session.Session{MR: "svc!5"}, MRStatus: &gitlab.MRStatus{State: "opened", DetailedMergeStatus: "mergeable", BlockingDiscussionsResolved: true}})
+	if ready["wm_todo"] != "pronto para merge" || ready["wm_ci"] != "" {
 		t.Fatalf("pronto = %v", ready)
 	}
 }

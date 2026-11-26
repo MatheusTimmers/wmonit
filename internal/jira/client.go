@@ -42,6 +42,7 @@ func New(base, auth, email, token, cxField string) *Client {
 }
 
 type Issue struct {
+	ID         string // id numérico; ao contrário da chave, não muda quando a issue troca de projeto
 	Key        string
 	Summary    string
 	Status     string
@@ -53,12 +54,17 @@ type Issue struct {
 	Complexity string // valor do campo de complexidade, vazio se não preenchido
 	Priority   string // nome da prioridade ("High", "Medium"…)
 	PrioRank   int    // id numérico da prioridade; menor = mais urgente
+	Assignee   string // nome do responsável, vazio se não atribuída
 }
 
 type Summary struct {
-	Open     []Issue // atribuídas a você, não concluídas
-	Resolved []Issue // resolvidas desde o início do mês anterior
-	CXField  string  // campo usado para complexidade; vazio se não encontrado
+	Open         []Issue // atribuídas a você, não concluídas
+	Resolved     []Issue // resolvidas desde o início do mês anterior
+	Watched      []Issue // concluídas entre as issues dos workspaces abertos, de qualquer assignee
+	Following    []Issue // abertas que você acompanha (watcher) atribuídas a outra pessoa ou a ninguém
+	FollowingErr error   // falha na busca de Following (a seção fica vazia)
+	Tracked      []Issue // estado atual das issues pedidas por id em Fetch, de qualquer projeto
+	CXField      string  // campo usado para complexidade; vazio se não encontrado
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) (int, error) {
@@ -89,6 +95,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) (i
 
 type searchResp struct {
 	Issues []struct {
+		ID     string          `json:"id"`
 		Key    string          `json:"key"`
 		Fields json.RawMessage `json:"fields"`
 	} `json:"issues"`
@@ -114,6 +121,9 @@ type issueFields struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"priority"`
+	Assignee *struct {
+		DisplayName string `json:"displayName"`
+	} `json:"assignee"`
 }
 
 // complexityValue extrai o valor do campo de complexidade, que pode ser
@@ -165,7 +175,7 @@ const pageSize = 100
 // pagina por startAt/total; o /rest/api/3/search/jql (Cloud), por
 // nextPageToken.
 func (c *Client) doSearch(ctx context.Context, path, jql string, max int, cxField string, prios map[string]int) ([]Issue, int, error) {
-	fields := "summary,status,issuetype,duedate,created,resolutiondate,priority"
+	fields := "summary,status,issuetype,duedate,created,resolutiondate,priority,assignee"
 	if cxField != "" {
 		fields += "," + cxField
 	}
@@ -205,7 +215,12 @@ func (c *Client) doSearch(ctx context.Context, path, jql string, max int, cxFiel
 			} else if n, err := strconv.Atoi(f.Priority.ID); err == nil {
 				rank = n // sem a lista de prioridades, o id é o que há
 			}
+			assignee := ""
+			if f.Assignee != nil {
+				assignee = f.Assignee.DisplayName
+			}
 			all = append(all, Issue{
+				ID:         raw.ID,
 				Key:        raw.Key,
 				Summary:    f.Summary,
 				Status:     f.Status.Name,
@@ -217,6 +232,7 @@ func (c *Client) doSearch(ctx context.Context, path, jql string, max int, cxFiel
 				Complexity: cx,
 				Priority:   f.Priority.Name,
 				PrioRank:   rank,
+				Assignee:   assignee,
 			})
 		}
 		if len(sr.Issues) == 0 {
@@ -308,6 +324,7 @@ type IssueDetail struct {
 	Key         string
 	Summary     string
 	Status      string
+	Type        string
 	Description string
 	Comments    []Comment
 }
@@ -332,7 +349,7 @@ func textOf(raw json.RawMessage) string {
 }
 
 func (c *Client) doIssue(ctx context.Context, path string) (*IssueDetail, int, error) {
-	q := url.Values{"fields": {"summary,status,description,comment"}}
+	q := url.Values{"fields": {"summary,status,issuetype,description,comment"}}
 	var resp struct {
 		Key    string `json:"key"`
 		Fields struct {
@@ -341,6 +358,9 @@ func (c *Client) doIssue(ctx context.Context, path string) (*IssueDetail, int, e
 			Status      struct {
 				Name string `json:"name"`
 			} `json:"status"`
+			IssueType struct {
+				Name string `json:"name"`
+			} `json:"issuetype"`
 			Comment struct {
 				Comments []struct {
 					Author struct {
@@ -360,6 +380,7 @@ func (c *Client) doIssue(ctx context.Context, path string) (*IssueDetail, int, e
 		Key:         resp.Key,
 		Summary:     resp.Fields.Summary,
 		Status:      resp.Fields.Status.Name,
+		Type:        resp.Fields.IssueType.Name,
 		Description: textOf(resp.Fields.Description),
 	}
 	for _, cm := range resp.Fields.Comment.Comments {
@@ -386,7 +407,16 @@ func (c *Client) IssueDetail(ctx context.Context, key string) (*IssueDetail, err
 	return d, err
 }
 
-func (c *Client) Fetch(ctx context.Context) (*Summary, error) {
+// Project devolve o projeto da issue pelo prefixo da chave.
+func (is Issue) Project() string {
+	p, _, _ := strings.Cut(is.Key, "-")
+	return p
+}
+
+// Fetch busca as issues do usuário; watch são as issues dos workspaces
+// abertos, acompanhadas mesmo atribuídas a outra pessoa; track são ids de
+// issues cujo estado atual (chave/projeto incluídos) volta em Tracked.
+func (c *Client) Fetch(ctx context.Context, watch, track []string) (*Summary, error) {
 	if c.base == "" || c.token == "" {
 		return nil, fmt.Errorf("Jira não configurado — defina url e token em %s", "~/.config/wmonit/config.toml")
 	}
@@ -398,14 +428,58 @@ func (c *Client) Fetch(ctx context.Context) (*Summary, error) {
 		return nil, err
 	}
 
-	now := time.Now()
-	prevMonthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local).AddDate(0, -1, 0)
-	jql := fmt.Sprintf(`assignee = currentUser() AND statusCategory = Done AND resolved >= "%s" ORDER BY resolved DESC`,
-		prevMonthStart.Format("2006-01-02"))
-	resolved, err := c.search(ctx, jql, 500, cx, prios)
+	resolved, err := c.resolvedSince(ctx, "currentUser()", cx, prios)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Summary{Open: open, Resolved: resolved, CXField: cx}, nil
+	// Falha aqui não derruba o resto: uma chave inexistente ou sem permissão
+	// invalida a JQL inteira e só se perde o aviso de concluída.
+	var watched []Issue
+	if len(watch) > 0 {
+		jql := fmt.Sprintf(`key IN (%s) AND statusCategory = Done`, strings.Join(watch, ","))
+		watched, _ = c.search(ctx, jql, len(watch), cx, prios)
+	}
+
+	// Acompanhamento: o mesmo recorte do gadget do dashboard, sem as já
+	// atribuídas a você (essas estão em Open). Falha só esvazia a seção.
+	following, ferr := c.search(ctx, `watcher = currentUser() AND statusCategory != Done AND (assignee != currentUser() OR assignee is EMPTY) ORDER BY key`, 100, cx, prios)
+
+	return &Summary{Open: open, Resolved: resolved, Watched: watched, Following: following, FollowingErr: ferr,
+		Tracked: c.searchIDs(ctx, track, cx, prios), CXField: cx}, nil
+}
+
+// resolvedSince busca as issues de assignee (expressão JQL) concluídas desde
+// o início do mês anterior.
+func (c *Client) resolvedSince(ctx context.Context, assignee, cx string, prios map[string]int) ([]Issue, error) {
+	now := time.Now()
+	prevMonthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local).AddDate(0, -1, 0)
+	jql := fmt.Sprintf(`assignee = %s AND statusCategory = Done AND resolved >= "%s" ORDER BY resolved DESC`,
+		assignee, prevMonthStart.Format("2006-01-02"))
+	return c.search(ctx, jql, 500, cx, prios)
+}
+
+// PeerResolved busca as issues de username concluídas desde o início do mês
+// anterior — o mesmo recorte de Summary.Resolved, para comparação.
+func (c *Client) PeerResolved(ctx context.Context, username string) ([]Issue, error) {
+	return c.resolvedSince(ctx, strconv.Quote(username), c.resolveCXField(ctx), c.resolvePriorities(ctx))
+}
+
+// searchIDs busca as issues pelos ids. Um id apagado ou sem permissão
+// invalida a JQL inteira; aí cai para uma busca por id, pulando os que falham.
+func (c *Client) searchIDs(ctx context.Context, ids []string, cx string, prios map[string]int) []Issue {
+	if len(ids) == 0 {
+		return nil
+	}
+	issues, err := c.search(ctx, fmt.Sprintf(`id IN (%s)`, strings.Join(ids, ",")), len(ids), cx, prios)
+	if err == nil {
+		return issues
+	}
+	issues = nil
+	for _, id := range ids {
+		if one, err := c.search(ctx, `id = `+id, 1, cx, prios); err == nil {
+			issues = append(issues, one...)
+		}
+	}
+	return issues
 }

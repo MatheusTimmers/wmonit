@@ -50,8 +50,11 @@ func TestParsePriority(t *testing.T) {
 		{"tarefa !media", "tarefa", PriorityMedium},
 		{"tarefa !baixa", "tarefa", PriorityLow},
 		{"deploy !alta @today 15:00", "deploy @today 15:00", PriorityHigh},
-		{"importante! agora", "importante! agora", ""}, // "!" no fim da palavra não conta
-		{"avisar !time", "avisar !time", ""},           // nível desconhecido fica intacto
+		{"importante! agora", "importante! agora", PriorityHigh}, // "!" no fim não é marcador; a palavra infere alta
+		{"Fazer o release URGENTE @today 16:00", "Fazer o release URGENTE @today 16:00", PriorityHigh},
+		{"importante revisar !baixa", "importante revisar", PriorityLow}, // marcador explícito vence
+		{"tarefa desimportante", "tarefa desimportante", ""},             // só a palavra inteira
+		{"avisar !time", "avisar !time", ""},                             // nível desconhecido fica intacto
 	}
 	for _, c := range cases {
 		rest, prio := parsePriority(c.input)

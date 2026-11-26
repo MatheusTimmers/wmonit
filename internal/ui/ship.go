@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/timmers/wmonit/internal/gitlab"
 	"github.com/timmers/wmonit/internal/hub"
 	"github.com/timmers/wmonit/internal/jira"
 	"github.com/timmers/wmonit/internal/repocfg"
@@ -80,24 +81,13 @@ func (m Model) cleanStale() (tea.Model, tea.Cmd) {
 	items := m.staleItems()
 	if len(items) == 0 {
 		m.sui.info = dim.Render("nada para limpar — nenhum workspace com MR mergeado ou issue resolvida")
-		m.sui.confirmClean = false
 		return m, nil
 	}
-	if !m.sui.confirmClean {
-		m.sui.confirmClean = true
-		var names []string
-		for _, it := range items {
-			names = append(names, it.Session.Name()+" ("+it.Reason+")")
-		}
-		m.sui.info = warnStyle.Render("C de novo conclui: " + strings.Join(names, ", ") + " — fecha o workspace e remove o worktree (sem mudanças pendentes)")
-		return m, nil
-	}
-	m.sui.confirmClean = false
 	var cmds []tea.Cmd
 	for _, it := range items {
-		cmds = append(cmds, m.finishCmd(it.Session, false, false))
+		cmds = append(cmds, m.removeCmd(it.Session, false))
 	}
-	m.sui.info = dim.Render("concluindo " + strconv.Itoa(len(items)) + " workspace(s)…")
+	m.sui.info = dim.Render("removendo " + strconv.Itoa(len(items)) + " workspace(s)…")
 	return m, tea.Sequence(cmds...)
 }
 
@@ -106,16 +96,28 @@ func (m Model) WithOpen(target string) Model {
 	return m
 }
 
+// OpenMsg pede, com o wmonit já rodando, o mesmo que WithOpen na abertura:
+// um terminal conectou ao servidor com `--open`.
+type OpenMsg struct{ Target string }
+
 var openKey = regexp.MustCompile(`[A-Z][A-Z0-9]*-\d+`)
+
+// findMR acha, entre os MRs abertos e as revisões pendentes, o MR do link,
+// da referência curta (svc!12) ou completa.
+func (m Model) findMR(target string) (gitlab.MR, bool) {
+	for _, mr := range m.allMRs() {
+		if strings.TrimRight(mr.WebURL, "/") == target || mr.ShortRef() == target || mr.References.Full == target {
+			return mr, true
+		}
+	}
+	return gitlab.MR{}, false
+}
 
 func (m Model) resolveOpen() (tea.Model, tea.Cmd) {
 	target := strings.TrimRight(m.open, "/")
 	m.open = ""
-	for _, mr := range m.allMRs() {
-		if strings.TrimRight(mr.WebURL, "/") == target || mr.ShortRef() == target || mr.References.Full == target {
-			mr := mr
-			return m.startSession(&focusItem{mr: &mr})
-		}
+	if mr, ok := m.findMR(target); ok {
+		return m.startSession(&focusItem{mr: &mr})
 	}
 	if strings.Contains(target, "merge_requests") {
 		m.tab = tabSessoes

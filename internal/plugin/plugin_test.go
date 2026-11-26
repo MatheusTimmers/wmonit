@@ -38,7 +38,7 @@ func TestManifest(t *testing.T) {
 	if m.ID != ID || len(m.Panes) != 1 || m.Panes[0].Placement != "popup" || m.Panes[0].Command[0] != "/usr/bin/wmonit" {
 		t.Fatalf("manifesto = %+v", m)
 	}
-	if len(m.Actions) != 3 || strings.Join(m.Actions[1].Command, " ") != "/usr/bin/wmonit herdr-action link" || len(m.Startup) != 1 {
+	if len(m.Actions) != 4 || strings.Join(m.Actions[1].Command, " ") != "/usr/bin/wmonit herdr-action link" || strings.Join(m.Actions[2].Command, " ") != "/usr/bin/wmonit herdr-action next" || len(m.Startup) != 1 {
 		t.Fatalf("ações = %+v", m.Actions)
 	}
 	if len(m.Links) != 2 {

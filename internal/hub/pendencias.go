@@ -23,11 +23,34 @@ const (
 	HubTab   = "pendencias"
 )
 
+// ReadCommand é como o Claude das pendências lê a tela de um agent no
+// herdr TUI; o backend que tiver outro jeito diz o seu por ReadHint.
+const ReadCommand = "herdr agent read <nome> --source recent-unwrapped --lines 120"
+
+var readTools = []string{"Bash(herdr agent read *)", "Bash(herdr agent list*)", "Bash(herdr workspace list*)"}
+
+type readHinter interface {
+	ReadHint() (command string, tools []string)
+}
+
+// ReadHint devolve o comando de leitura de tela e as ferramentas liberadas
+// para ele no backend h.
+func ReadHint(h Herdr) (string, []string) {
+	if r, ok := h.(readHinter); ok {
+		return r.ReadHint()
+	}
+	return ReadCommand, readTools
+}
+
 var HubTools = []string{
 	"Read", "Glob", "Grep",
-	"Bash(herdr agent read *)", "Bash(herdr agent list*)", "Bash(herdr workspace list*)",
 	"Bash(git status*)", "Bash(git log *)", "Bash(git diff *)", "Bash(git show *)", "Bash(git branch*)",
 	"Bash(ls *)", "Bash(cat *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)",
+	"mcp__wmonit__wmonit_info", "mcp__wmonit__wmonit_list", "mcp__wmonit__wmonit_today",
+	"mcp__wmonit__wmonit_notes", "mcp__wmonit__wmonit_search", "mcp__wmonit__wmonit_note",
+	"mcp__wmonit__wmonit_tasks", "mcp__wmonit__wmonit_task_add", "mcp__wmonit__wmonit_task_done",
+	"mcp__wmonit__wmonit_open", "mcp__wmonit__wmonit_create", "mcp__wmonit__wmonit_send",
+	"mcp__wmonit__wmonit_sleep",
 }
 
 func HubDir(dataDir string) string { return filepath.Join(dataDir, "pendencias") }
@@ -52,7 +75,9 @@ func EnsureHub(h Herdr, snap Snapshot, dir string, args []string) (ready bool, e
 	if err != nil {
 		return false, err
 	}
-	args = append(append([]string{}, args...), "--permission-mode", "acceptEdits", "--allowedTools", strings.Join(HubTools, ","))
+	_, tools := ReadHint(h)
+	tools = append(append([]string{}, HubTools...), tools...)
+	args = append(append([]string{}, args...), "--permission-mode", "auto", "--allowedTools", strings.Join(tools, ","))
 	if err := h.StartAgent(HubAgent, "claude", pane.ID, args...); err != nil && !herdr.IsCode(err, herdr.CodeAgentNotReady) {
 		return false, err
 	}
@@ -69,16 +94,25 @@ type Item struct {
 	MRReview   bool
 	MRStatus   *gitlab.MRStatus
 	Usage      *claude.Usage
+	// Notes são as anotações vigentes da tarefa (recorte curto).
+	Notes string
+	// Actions são as ações prontas do wmonit_send que cabem no workspace.
+	Actions []string
 }
 
 type DigestInput struct {
-	Dir    string
-	Now    time.Time
-	Items  []Item
-	Others []herdr.Workspace
-	Jira   *jira.Summary
-	GitLab *gitlab.Summary
-	Tasks  []tasks.Task
+	Dir string
+	// ReadCommand é o comando de leitura de tela citado no topo (ReadHint).
+	ReadCommand string
+	Now         time.Time
+	Items       []Item
+	Others      []herdr.Workspace
+	Jira        *jira.Summary
+	GitLab      *gitlab.Summary
+	Tasks       []tasks.Task
+	// NoteCounts é quantas anotações cada tarefa tem — marca as issues sem
+	// workspace que já têm histórico.
+	NoteCounts map[string]int
 }
 
 func Collect(h Herdr, snap Snapshot, sessions []session.Session, ji *jira.Summary, gl *gitlab.Summary, statuses map[string]*gitlab.MRStatus, screenLines int) []Item {
@@ -162,7 +196,11 @@ func Others(snap Snapshot, sessions []session.Session) []herdr.Workspace {
 
 func Digest(in DigestInput) string {
 	var b strings.Builder
-	b.WriteString(claude.DigestHeader(in.Dir))
+	readCmd := in.ReadCommand
+	if readCmd == "" {
+		readCmd = ReadCommand
+	}
+	b.WriteString(claude.DigestHeader(in.Dir, readCmd))
 	fmt.Fprintf(&b, "Gerado em %s.\n\n", in.Now.Format("02/01/2006 15:04"))
 
 	linkedIssues := map[string]bool{}
@@ -224,9 +262,6 @@ func Digest(in DigestInput) string {
 			} else if st.Ready() {
 				b.WriteString("- Situação do MR: pronto para merge\n")
 			}
-			if st.HeadPipeline != nil && st.HeadPipeline.WebURL != "" {
-				fmt.Fprintf(&b, "- Pipeline: %s (%s)\n", st.HeadPipeline.Status, st.HeadPipeline.WebURL)
-			}
 		}
 		switch {
 		case it.Agent != nil:
@@ -262,6 +297,12 @@ func Digest(in DigestInput) string {
 		}
 		if n := strings.TrimSpace(s.UserNote); n != "" {
 			fmt.Fprintf(&b, "\nMinha explicação ao criar:\n\n%s\n", quote(n))
+		}
+		if len(it.Actions) > 0 {
+			fmt.Fprintf(&b, "Ações do wmonit_send: %s\n", strings.Join(it.Actions, ", "))
+		}
+		if n := strings.TrimSpace(it.Notes); n != "" {
+			fmt.Fprintf(&b, "\nAnotações da tarefa (wmonit_notes traz todas):\n\n```\n%s\n```\n", n)
 		}
 		if sc := strings.TrimSpace(it.Screen); sc != "" {
 			fmt.Fprintf(&b, "\nÚltimas linhas da tela do Claude:\n\n```\n%s\n```\n", sc)
@@ -302,6 +343,9 @@ func Digest(in DigestInput) string {
 				} else if is.Due == today {
 					b.WriteString(" (HOJE)")
 				}
+			}
+			if n := in.NoteCounts[is.Key]; n > 0 {
+				fmt.Fprintf(&b, " · %d anotação(ões) de workspaces anteriores", n)
 			}
 			b.WriteString("\n")
 		}

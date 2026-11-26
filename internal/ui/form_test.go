@@ -63,7 +63,7 @@ func TestCreateFormDrivenByKeys(t *testing.T) {
 	typeText("arrumar o login")
 	key(tea.KeyEnter)
 	key(tea.KeyEnter)
-	waitFor("criado")
+	waitFor("criado —")
 
 	_ = tm.Quit()
 	final := tm.FinalModel(t, teatest.WithFinalTimeout(5*time.Second)).(Model)

@@ -12,15 +12,13 @@ func (GitLabSource) MRStatus(ctx context.Context, projectID, iid int) (*gitlab.M
 		State:                       "opened",
 		DetailedMergeStatus:         "mergeable",
 		BlockingDiscussionsResolved: true,
-		HeadPipeline:                &gitlab.Pipeline{ID: iid * 10, Status: "success"},
 		At:                          time.Now(),
 	}
 	switch iid {
 	case 412:
-		st.HeadPipeline.Status = "failed"
-		st.FailedJobs = []string{"test-integration"}
+		st.HasConflicts = true
 		st.BlockingDiscussionsResolved = false
-		st.DetailedMergeStatus = "ci_must_pass"
+		st.DetailedMergeStatus = "conflict"
 	case 9470:
 		st.ApprovalsLeft = 1
 		st.DetailedMergeStatus = "not_approved"

@@ -3,11 +3,11 @@ package ui
 import (
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/timmers/wmonit/internal/browser"
 	"github.com/timmers/wmonit/internal/config"
 )
 
@@ -28,10 +28,10 @@ func openURLCmd(u string) tea.Cmd {
 	}
 }
 
-// editorCommand resolve o editor (config tem prioridade, depois $VISUAL,
-// $EDITOR e por fim nvim) e monta o exec.Command para abrir os caminhos.
-// O editor pode vir com flags (ex.: "code -w"), por isso o split.
-func editorCommand(cfg config.Config, paths ...string) *exec.Cmd {
+// editorFields resolve o editor (config tem prioridade, depois $VISUAL,
+// $EDITOR e por fim nvim). O editor pode vir com flags (ex.: "code -w"),
+// por isso o split.
+func editorFields(cfg config.Config) []string {
 	bin := cfg.Editor.Bin
 	if bin == "" {
 		bin = os.Getenv("VISUAL")
@@ -39,10 +39,24 @@ func editorCommand(cfg config.Config, paths ...string) *exec.Cmd {
 	if bin == "" {
 		bin = os.Getenv("EDITOR")
 	}
-	if bin == "" {
-		bin = "nvim"
-	}
 	fields := strings.Fields(bin)
+	if len(fields) == 0 {
+		fields = []string{"nvim"}
+	}
+	return fields
+}
+
+// ExecFunc roda um comando interativo suspendendo a TUI (tea.ExecProcess).
+type ExecFunc func(*exec.Cmd, tea.ExecCallback) tea.Cmd
+
+func (m Model) WithExec(fn ExecFunc) Model {
+	m.exec = fn
+	return m
+}
+
+// editorCommand monta o exec.Command do editor para abrir os caminhos.
+func editorCommand(cfg config.Config, paths ...string) *exec.Cmd {
+	fields := editorFields(cfg)
 	args := append(fields[1:], paths...)
 	return exec.Command(fields[0], args...)
 }
@@ -50,7 +64,7 @@ func editorCommand(cfg config.Config, paths ...string) *exec.Cmd {
 // editNoteCmd escreve o texto atual num arquivo temporário, abre o editor
 // sobre ele (suspendendo a TUI) e relê o conteúdo ao fechar — a ida e volta
 // de leitura/escrita da explicação no nvim.
-func editNoteCmd(cfg config.Config, initial string) tea.Cmd {
+func editNoteCmd(cfg config.Config, run ExecFunc, initial string) tea.Cmd {
 	f, err := os.CreateTemp("", "wmonit-note-*.md")
 	if err != nil {
 		return func() tea.Msg { return descEditedMsg{err: err} }
@@ -67,7 +81,7 @@ func editNoteCmd(cfg config.Config, initial string) tea.Cmd {
 		return func() tea.Msg { return descEditedMsg{err: err} }
 	}
 	cmd := editorCommand(cfg, name)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+	return run(cmd, func(err error) tea.Msg {
 		defer os.Remove(name)
 		if err != nil {
 			return descEditedMsg{err: err}
@@ -77,19 +91,4 @@ func editNoteCmd(cfg config.Config, initial string) tea.Cmd {
 	})
 }
 
-func openURL(u string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", u)
-	case "darwin":
-		cmd = exec.Command("open", u)
-	default:
-		cmd = exec.Command("xdg-open", u)
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
+func openURL(u string) error { return browser.Open(u) }

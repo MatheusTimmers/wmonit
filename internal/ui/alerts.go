@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/timmers/wmonit/internal/gitlab"
@@ -118,6 +120,7 @@ func (m *Model) newJiraAlerts() []string {
 			out = append(out, "Nova issue atribuída: "+is.Key+" "+truncate(is.Summary, 80))
 		case prev != is.Status:
 			out = append(out, is.Key+" → "+is.Status)
+			m.flagIssue(is.Key, is.Key+" → "+is.Status)
 		}
 		m.alert.issueStatus[is.Key] = is.Status
 	}
@@ -131,10 +134,29 @@ func (m *Model) newJiraAlerts() []string {
 	return out
 }
 
-// jiraAlerts notifica issues recém-atribuídas a você e mudanças de status
-// das que já estavam na sua lista.
+// jiraAlerts notifica issues recém-atribuídas a você, mudanças de status
+// das que já estavam na sua lista e issues seguidas que voltaram para o
+// projeto da equipe.
 func (m *Model) jiraAlerts() tea.Cmd {
-	return notifyAll("wmonit — Jira", m.newJiraAlerts())
+	return notifyAll("wmonit — Jira", append(m.newJiraAlerts(), m.awayAlerts()...))
+}
+
+// awayAlerts atualiza o rastreio das issues seguidas fora do projeto da
+// equipe e devolve os textos das que voltaram nesta rodada.
+func (m *Model) awayAlerts() []string {
+	if m.fetch.ji == nil || m.away == nil {
+		return nil
+	}
+	ji := m.fetch.ji
+	back, changed := m.away.Sync(m.cfg.Jira.HomeProject, ji.Following, ji.Tracked, ji.FollowingErr == nil, time.Now())
+	if changed {
+		m.save(m.away.Save())
+	}
+	var out []string
+	for _, e := range back {
+		out = append(out, "🔙 "+e.Key+" voltou para "+m.cfg.Jira.HomeProject+" como "+e.Returned)
+	}
+	return out
 }
 
 // viewNovidades é o bloco compacto de novidades do GitLab na aba Hoje —

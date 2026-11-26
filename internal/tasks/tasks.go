@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/timmers/wmonit/internal/paths"
 	"github.com/timmers/wmonit/internal/store"
@@ -18,13 +19,16 @@ const (
 )
 
 type Task struct {
-	Text     string     `json:"text"`
-	Due      string     `json:"due,omitempty"`      // YYYY-MM-DD
-	DueTime  string     `json:"due_time,omitempty"` // HH:MM, hora do lembrete (opcional)
-	Priority string     `json:"priority,omitempty"` // low/medium/high/critical
-	Done     bool       `json:"done"`
-	Created  time.Time  `json:"created"`
-	DoneAt   *time.Time `json:"done_at,omitempty"` // quando foi concluída
+	Text     string `json:"text"`
+	Due      string `json:"due,omitempty"`      // YYYY-MM-DD
+	DueTime  string `json:"due_time,omitempty"` // HH:MM, hora do lembrete (opcional)
+	Priority string `json:"priority,omitempty"` // low/medium/high/critical
+	// Repeat: dia da semana em que a tarefa volta ("ter"); concluir agenda a
+	// próxima ocorrência.
+	Repeat  string     `json:"repeat,omitempty"`
+	Done    bool       `json:"done"`
+	Created time.Time  `json:"created"`
+	DoneAt  *time.Time `json:"done_at,omitempty"` // quando foi concluída
 }
 
 func (t Task) Urgent() bool {
@@ -54,12 +58,102 @@ func (s *Store) Save() error { return s.js.Save(s.Tasks) }
 // gravar uma tarefa sem o horário que o usuário pediu.
 func (s *Store) Add(input string) error {
 	rest, priority := parsePriority(input)
+	rest, repeat := parseWeekday(rest, time.Now())
 	text, due, dueTime, err := parseDue(rest)
 	if err != nil {
 		return err
 	}
-	s.Tasks = append(s.Tasks, Task{Text: text, Due: due, DueTime: dueTime, Priority: priority, Created: time.Now()})
+	if due == "" {
+		repeat = ""
+	}
+	s.Tasks = append(s.Tasks, Task{Text: text, Due: due, DueTime: dueTime, Priority: priority, Repeat: repeat, Created: time.Now()})
 	return nil
+}
+
+// weekdays: nome (com e sem acento, pt e en) → dia; weekdayNames, o nome
+// curto gravado em Repeat.
+var weekdays = map[string]time.Weekday{
+	"dom": time.Sunday, "domingo": time.Sunday, "sun": time.Sunday, "sunday": time.Sunday,
+	"seg": time.Monday, "segunda": time.Monday, "mon": time.Monday, "monday": time.Monday,
+	"ter": time.Tuesday, "terça": time.Tuesday, "terca": time.Tuesday, "tue": time.Tuesday, "tuesday": time.Tuesday,
+	"qua": time.Wednesday, "quarta": time.Wednesday, "wed": time.Wednesday, "wednesday": time.Wednesday,
+	"qui": time.Thursday, "quinta": time.Thursday, "thu": time.Thursday, "thursday": time.Thursday,
+	"sex": time.Friday, "sexta": time.Friday, "fri": time.Friday, "friday": time.Friday,
+	"sab": time.Saturday, "sáb": time.Saturday, "sábado": time.Saturday, "sabado": time.Saturday, "sat": time.Saturday, "saturday": time.Saturday,
+}
+
+var weekdayNames = [...]string{"dom", "seg", "ter", "qua", "qui", "sex", "sáb"}
+
+// WeekdayLabel é o "toda terça" de uma tarefa que se repete.
+func (t Task) WeekdayLabel() string {
+	full := map[string]string{"dom": "todo domingo", "seg": "toda segunda", "ter": "toda terça", "qua": "toda quarta", "qui": "toda quinta", "sex": "toda sexta", "sáb": "todo sábado"}
+	return full[t.Repeat]
+}
+
+// parseWeekday troca "@terça [HH:MM]" pela data da próxima terça e
+// "@toda-terça [HH:MM]" (ou todo-, every-) também, devolvendo o dia para
+// repetir. Hoje conta se o dia bate e a hora ainda não passou.
+func parseWeekday(input string, now time.Time) (string, string) {
+	idx := strings.LastIndex(input, "@")
+	if idx < 0 {
+		return input, ""
+	}
+	fields := strings.Fields(input[idx+1:])
+	if len(fields) == 0 || len(fields) > 2 {
+		return input, ""
+	}
+	name := strings.ToLower(fields[0])
+	repeat := false
+	for _, p := range []string{"toda-", "todo-", "every-"} {
+		if strings.HasPrefix(name, p) {
+			name, repeat = strings.TrimPrefix(name, p), true
+		}
+	}
+	wd, ok := weekdays[name]
+	if !ok {
+		return input, ""
+	}
+	hm := ""
+	if len(fields) == 2 {
+		hm = fields[1]
+	}
+	date := nextWeekday(now, wd, hm)
+	out := strings.TrimSpace(input[:idx]) + " @" + date.Format("2006-01-02")
+	if hm != "" {
+		out += " " + hm
+	}
+	if !repeat {
+		return out, ""
+	}
+	return out, weekdayNames[wd]
+}
+
+// nextWeekday é o próximo dia wd a partir de hoje; hoje só se a hora (se
+// houver) ainda não passou.
+func nextWeekday(now time.Time, wd time.Weekday, hm string) time.Time {
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	diff := (int(wd) - int(now.Weekday()) + 7) % 7
+	if diff == 0 && hm != "" {
+		if t, err := time.Parse("15:04", hm); err == nil && now.Hour()*60+now.Minute() >= t.Hour()*60+t.Minute() {
+			diff = 7
+		}
+	}
+	return day.AddDate(0, 0, diff)
+}
+
+// nextOccurrence é a data da ocorrência seguinte de uma tarefa que se repete:
+// uma semana depois, pulando as que já passaram.
+func nextOccurrence(t Task, now time.Time) string {
+	due, err := time.ParseInLocation("2006-01-02", t.Due, now.Location())
+	if err != nil {
+		return ""
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	next := due.AddDate(0, 0, 7)
+	for next.Before(today) {
+		next = next.AddDate(0, 0, 7)
+	}
+	return next.Format("2006-01-02")
 }
 
 var priorityAliases = map[string]string{
@@ -92,19 +186,58 @@ func parsePriority(input string) (rest, priority string) {
 		out = append(out, f)
 	}
 	if priority == "" {
-		return input, ""
+		return input, inferPriority(input)
 	}
 	return strings.Join(out, " "), priority
 }
 
+// importantWords marcam a tarefa como alta quando não há marcador "!": quem
+// escreve "urgente" ou "importante" espera o alerta constante, não o único.
+var importantWords = map[string]bool{"urgente": true, "importante": true}
+
+// inferPriority devolve alta se o texto tiver uma palavra de importância;
+// a palavra fica no texto, só o "!" explícito é removido.
+func inferPriority(input string) string {
+	for _, f := range strings.FieldsFunc(strings.ToLower(input), func(r rune) bool {
+		return !unicode.IsLetter(r)
+	}) {
+		if importantWords[f] {
+			return PriorityHigh
+		}
+	}
+	return ""
+}
+
+// ToggleAt conclui ou reabre a tarefa. Concluir uma que se repete agenda a
+// próxima ocorrência; reabrir tira essa próxima, se ainda pendente.
 func (s *Store) ToggleAt(i int) {
-	if i >= 0 && i < len(s.Tasks) {
-		s.Tasks[i].Done = !s.Tasks[i].Done
-		if s.Tasks[i].Done {
-			now := time.Now()
-			s.Tasks[i].DoneAt = &now
-		} else {
-			s.Tasks[i].DoneAt = nil
+	if i < 0 || i >= len(s.Tasks) {
+		return
+	}
+	t := &s.Tasks[i]
+	t.Done = !t.Done
+	now := time.Now()
+	if t.Done {
+		t.DoneAt = &now
+	} else {
+		t.DoneAt = nil
+	}
+	if t.Repeat == "" {
+		return
+	}
+	next := nextOccurrence(*t, now)
+	if next == "" {
+		return
+	}
+	if t.Done {
+		s.Tasks = append(s.Tasks, Task{Text: t.Text, Due: next, DueTime: t.DueTime, Priority: t.Priority, Repeat: t.Repeat, Created: now})
+		return
+	}
+	for j := len(s.Tasks) - 1; j >= 0; j-- {
+		o := s.Tasks[j]
+		if j != i && !o.Done && o.Repeat == t.Repeat && o.Text == t.Text && o.Due == next {
+			s.DeleteAt(j)
+			return
 		}
 	}
 }

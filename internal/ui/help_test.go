@@ -21,7 +21,7 @@ func TestHelpPopup(t *testing.T) {
 		t.Fatal("? deveria abrir o popup nos atalhos")
 	}
 	out := m.View().Content
-	if !strings.Contains(out, "Atalhos") || !strings.Contains(out, "entregar: push") || !strings.Contains(out, "[6] Workspaces") {
+	if !strings.Contains(out, "Atalhos") || !strings.Contains(out, "Entrega tarefa selecionada") || !strings.Contains(out, "[6] Workspaces") {
 		t.Fatalf("popup deveria ficar por cima da lista:\n%s", out)
 	}
 

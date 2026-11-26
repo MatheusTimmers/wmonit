@@ -95,6 +95,28 @@ func (m Model) myMRs() []gitlab.MR {
 	return m.fetch.gl.Mine()
 }
 
+// workMRs tira os MRs de criação de tag, que não contam no desempenho.
+func workMRs(mrs []gitlab.MR) []gitlab.MR {
+	var out []gitlab.MR
+	for _, mr := range mrs {
+		if !mr.IsRelease() {
+			out = append(out, mr)
+		}
+	}
+	return out
+}
+
+// workIssues tira os chamados do tipo Alerta, que não contam no desempenho.
+func workIssues(issues []jira.Issue) []jira.Issue {
+	var out []jira.Issue
+	for _, is := range issues {
+		if !strings.EqualFold(is.Type, "Alerta") {
+			out = append(out, is)
+		}
+	}
+	return out
+}
+
 // resolvedIn filtra issues resolvidas entre as datas (inclusivas, YYYY-MM-DD).
 func resolvedIn(issues []jira.Issue, startDate, endDate string) []jira.Issue {
 	var out []jira.Issue
@@ -104,24 +126,6 @@ func resolvedIn(issues []jira.Issue, startDate, endDate string) []jira.Issue {
 		}
 	}
 	return out
-}
-
-// avgLeadDays calcula a média de dias entre criação e resolução.
-func avgLeadDays(issues []jira.Issue) float64 {
-	sum, n := 0.0, 0
-	for _, is := range issues {
-		c, err1 := time.Parse("2006-01-02", is.Created)
-		r, err2 := time.Parse("2006-01-02", is.Resolved)
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		sum += r.Sub(c).Hours() / 24
-		n++
-	}
-	if n == 0 {
-		return 0
-	}
-	return sum / float64(n)
 }
 
 // countBy agrega por uma chave e devolve "chave n · chave n…" em ordem
@@ -158,12 +162,21 @@ func fmtNum(p float64) string {
 }
 
 func (m Model) View() tea.View {
-	content := m.render()
+	var content string
+	if m.mode == modePicking && m.sui.pick.popup() {
+		base := m
+		base.mode = m.sui.pick.back
+		content = overlay(base.render(), m.pickPopup(), m.width, m.height)
+	} else {
+		content = m.render()
+	}
 	if m.help.open {
 		content = overlay(content, m.helpView(), m.width, m.height)
 	}
 	v := tea.NewView(content)
 	v.AltScreen = true
+	// Sem relato de mouse o terminal não entrega a roda — nada rola com ela.
+	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = m.windowTitle()
 	return v
 }
@@ -540,17 +553,19 @@ func goalBar(label string, cur, goal int) string {
 }
 
 // perfWindow são as âncoras de tempo do desempenho, calculadas uma vez e
-// passadas às seções para todas usarem o mesmo "agora".
+// passadas às seções para todas usarem o mesmo "agora", e os dados já sem
+// criação de tag e chamado de alerta (workMRs/workIssues).
 type perfWindow struct {
 	now                      time.Time
 	today                    string
 	weekStart, curDayStart   time.Time
 	curStart, prevStart      time.Time
 	prevEndDate, dCur, dPrev string
-	mine                     []gitlab.MR
+	mine, merged             []gitlab.MR
+	resolved                 []jira.Issue
 }
 
-func newPerfWindow(mine []gitlab.MR) perfWindow {
+func newPerfWindow(mine, merged []gitlab.MR, resolved []jira.Issue) perfWindow {
 	now := time.Now()
 	curStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
 	prevStart := curStart.AddDate(0, -1, 0)
@@ -564,7 +579,9 @@ func newPerfWindow(mine []gitlab.MR) perfWindow {
 		prevEndDate: curStart.AddDate(0, 0, -1).Format("2006-01-02"),
 		dCur:        curStart.Format("2006-01-02"),
 		dPrev:       prevStart.Format("2006-01-02"),
-		mine:        mine,
+		mine:        workMRs(mine),
+		merged:      workMRs(merged),
+		resolved:    workIssues(resolved),
 	}
 }
 
@@ -588,10 +605,19 @@ func (m Model) viewDesempenho() string {
 		b.WriteString("\n")
 	}
 
-	w := newPerfWindow(m.myMRs())
+	var merged []gitlab.MR
+	if m.fetch.gl != nil {
+		merged = m.fetch.gl.Merged
+	}
+	var resolved []jira.Issue
+	if m.fetch.ji != nil {
+		resolved = m.fetch.ji.Resolved
+	}
+	w := newPerfWindow(m.myMRs(), merged, resolved)
 	m.perfTable(&b, w)
 	m.perfGoals(&b, w)
 	m.perfTrend(&b, w)
+	m.perfPeer(&b, w)
 	m.perfPace(&b, w)
 	m.perfBreakdown(&b, w)
 	return b.String()
@@ -616,11 +642,11 @@ func (m Model) perfTable(b *strings.Builder, w perfWindow) {
 		opened, mrs := 0, 0
 		if m.fetch.gl != nil {
 			opened = len(createdIn(w.mine, r.tStart, r.tEnd))
-			mrs = len(mergedIn(m.fetch.gl.Merged, r.tStart, r.tEnd))
+			mrs = len(mergedIn(w.merged, r.tStart, r.tEnd))
 		}
 		n := 0
 		if m.fetch.ji != nil {
-			n = len(resolvedIn(m.fetch.ji.Resolved, r.dStart, r.dEnd))
+			n = len(resolvedIn(w.resolved, r.dStart, r.dEnd))
 		}
 		b.WriteString(fmt.Sprintf("  %-20s %12d %14d %8d\n", r.label, opened, mrs, n))
 	}
@@ -639,15 +665,15 @@ func (m Model) perfGoals(b *strings.Builder, w perfWindow) {
 		b.WriteString(dim.Render("  sem sequência ativa — entregue algo para começar") + "\n")
 	}
 	if g := m.cfg.Goals.WeeklyMRs; g > 0 && m.fetch.gl != nil {
-		b.WriteString(goalBar("MRs na semana", len(mergedIn(m.fetch.gl.Merged, w.weekStart, w.now)), g) + "\n")
+		b.WriteString(goalBar("MRs na semana", len(mergedIn(w.merged, w.weekStart, w.now)), g) + "\n")
 	}
 	if g := m.cfg.Goals.WeeklyIssues; g > 0 && m.fetch.ji != nil {
-		b.WriteString(goalBar("Issues na semana", len(resolvedIn(m.fetch.ji.Resolved, w.weekStart.Format("2006-01-02"), w.today)), g) + "\n")
+		b.WriteString(goalBar("Issues na semana", len(resolvedIn(w.resolved, w.weekStart.Format("2006-01-02"), w.today)), g) + "\n")
 	}
 	b.WriteString("\n")
 }
 
-// perfTrend compara dia/semana/mês contra o período anterior equivalente
+// perfTrend compara semana/mês contra o período anterior equivalente
 // (mesmo nº de dias decorridos), para um termômetro justo.
 func (m Model) perfTrend(b *strings.Builder, w perfWindow) {
 	b.WriteString(section.Render("⚖ Tendência") + "\n")
@@ -659,19 +685,9 @@ func (m Model) perfTrend(b *strings.Builder, w perfWindow) {
 		c := len(createdIn(w.mine, curStart, curEnd))
 		p := len(createdIn(w.mine, prevStart, prevEnd))
 		b.WriteString(trendLine("MRs abertos", float64(c), float64(p), false) + "\n")
-		c = len(mergedIn(m.fetch.gl.Merged, curStart, curEnd))
-		p = len(mergedIn(m.fetch.gl.Merged, prevStart, prevEnd))
+		c = len(mergedIn(w.merged, curStart, curEnd))
+		p = len(mergedIn(w.merged, prevStart, prevEnd))
 		b.WriteString(trendLine("MRs mergeados", float64(c), float64(p), false) + "\n")
-	}
-
-	yStart := w.curDayStart.AddDate(0, 0, -1)
-	yDate := yStart.Format("2006-01-02")
-	b.WriteString(dim.Render("  hoje vs ontem") + "\n")
-	writeMRTrends(w.curDayStart, w.now, yStart, w.curDayStart)
-	if m.fetch.ji != nil {
-		c := len(resolvedIn(m.fetch.ji.Resolved, w.today, w.today))
-		p := len(resolvedIn(m.fetch.ji.Resolved, yDate, yDate))
-		b.WriteString(trendLine("Issues resolvidas", float64(c), float64(p), false) + "\n")
 	}
 
 	elapsed := w.now.Sub(w.weekStart)
@@ -680,8 +696,8 @@ func (m Model) perfTrend(b *strings.Builder, w perfWindow) {
 	b.WriteString(dim.Render(fmt.Sprintf("  esta semana vs passada (até %s)", w.now.Format("02/01"))) + "\n")
 	writeMRTrends(w.weekStart, w.now, lastWeekStart, lastWeekEnd)
 	if m.fetch.ji != nil {
-		c := len(resolvedIn(m.fetch.ji.Resolved, w.weekStart.Format("2006-01-02"), w.today))
-		p := len(resolvedIn(m.fetch.ji.Resolved, lastWeekStart.Format("2006-01-02"), lastWeekEnd.Format("2006-01-02")))
+		c := len(resolvedIn(w.resolved, w.weekStart.Format("2006-01-02"), w.today))
+		p := len(resolvedIn(w.resolved, lastWeekStart.Format("2006-01-02"), lastWeekEnd.Format("2006-01-02")))
 		b.WriteString(trendLine("Issues resolvidas", float64(c), float64(p), false) + "\n")
 	}
 
@@ -689,18 +705,50 @@ func (m Model) perfTrend(b *strings.Builder, w perfWindow) {
 	if !prevCmpEnd.Before(w.curStart) {
 		prevCmpEnd = w.curStart.AddDate(0, 0, -1)
 	}
-	var curResolved, prevResolved []jira.Issue
-	if m.fetch.ji != nil {
-		curResolved = resolvedIn(m.fetch.ji.Resolved, w.dCur, w.today)
-		prevResolved = resolvedIn(m.fetch.ji.Resolved, w.dPrev, prevCmpEnd.Format("2006-01-02"))
-	}
 	b.WriteString(dim.Render(fmt.Sprintf("  %s vs %s (até o dia %d)", ptMonth(w.curStart), ptMonth(w.prevStart), prevCmpEnd.Day())) + "\n")
 	writeMRTrends(w.curStart, w.now, w.prevStart, prevCmpEnd.AddDate(0, 0, 1))
 	if m.fetch.ji != nil {
-		b.WriteString(trendLine("Issues resolvidas", float64(len(curResolved)), float64(len(prevResolved)), false) + "\n")
-		curLT, prevLT := avgLeadDays(curResolved), avgLeadDays(prevResolved)
-		if curLT > 0 && prevLT > 0 {
-			b.WriteString(trendLine("Lead time (dias)", curLT, prevLT, true) + "\n")
+		c := len(resolvedIn(w.resolved, w.dCur, w.today))
+		p := len(resolvedIn(w.resolved, w.dPrev, prevCmpEnd.Format("2006-01-02")))
+		b.WriteString(trendLine("Issues resolvidas", float64(c), float64(p), false) + "\n")
+	}
+	b.WriteString("\n")
+}
+
+// perfPeer compara a semana e o mês em curso com os do colega configurado
+// (cfg.Goals.Colleague), nos mesmos recortes de perfTable.
+func (m Model) perfPeer(b *strings.Builder, w perfWindow) {
+	user := m.cfg.Goals.Colleague
+	if user == "" {
+		return
+	}
+	b.WriteString(section.Render("👥 Você vs "+user) + "\n")
+	peer := m.fetch.peer
+	switch {
+	case peer.err != nil:
+		b.WriteString(errStyle.Render("  "+peer.err.Error()) + "\n\n")
+		return
+	case peer.mrs == nil:
+		b.WriteString(dim.Render("  carregando…") + "\n\n")
+		return
+	}
+	periods := []struct {
+		label  string
+		start  time.Time
+		dStart string
+	}{
+		{"esta semana", w.weekStart, w.weekStart.Format("2006-01-02")},
+		{fmt.Sprintf("%s (até dia %d)", ptMonth(w.curStart), w.now.Day()), w.curStart, w.dCur},
+	}
+	for _, p := range periods {
+		b.WriteString(dim.Render("  "+p.label) + "\n")
+		if m.fetch.gl != nil {
+			b.WriteString(trendLine("MRs abertos", float64(len(createdIn(w.mine, p.start, w.now))), float64(len(createdIn(workMRs(peer.mrs.Created), p.start, w.now))), false) + "\n")
+			b.WriteString(trendLine("MRs mergeados", float64(len(mergedIn(w.merged, p.start, w.now))), float64(len(mergedIn(workMRs(peer.mrs.Merged), p.start, w.now))), false) + "\n")
+		}
+		if m.fetch.ji != nil {
+			mine, theirs := len(resolvedIn(w.resolved, p.dStart, w.today)), len(resolvedIn(workIssues(peer.issues), p.dStart, w.today))
+			b.WriteString(trendLine("Issues resolvidas", float64(mine), float64(theirs), false) + "\n")
 		}
 	}
 	b.WriteString("\n")
@@ -726,10 +774,10 @@ func (m Model) perfPace(b *strings.Builder, w perfWindow) {
 		}
 		if m.fetch.gl != nil {
 			row.opened = len(createdIn(w.mine, ws, we))
-			row.mrs = len(mergedIn(m.fetch.gl.Merged, ws, we))
+			row.mrs = len(mergedIn(w.merged, ws, we))
 		}
 		if m.fetch.ji != nil {
-			row.iss = len(resolvedIn(m.fetch.ji.Resolved, ws.Format("2006-01-02"), we.AddDate(0, 0, -1).Format("2006-01-02")))
+			row.iss = len(resolvedIn(w.resolved, ws.Format("2006-01-02"), we.AddDate(0, 0, -1).Format("2006-01-02")))
 		}
 		maxOpened = max(maxOpened, row.opened)
 		maxMRs = max(maxMRs, row.mrs)
@@ -768,10 +816,6 @@ func (m Model) perfBreakdown(b *strings.Builder, w perfWindow) {
 			b.WriteString("  Por complexidade:   " + s + "\n")
 			wrote = true
 		}
-		if lt := avgLeadDays(issues); lt > 0 {
-			b.WriteString("  Lead time médio:    " + fmtNum(lt) + " dias\n")
-			wrote = true
-		}
 		if !wrote {
 			b.WriteString(dim.Render("  sem dados") + "\n")
 		}
@@ -779,13 +823,13 @@ func (m Model) perfBreakdown(b *strings.Builder, w perfWindow) {
 	}
 	var curMRs, prevMRs []gitlab.MR
 	if m.fetch.gl != nil {
-		curMRs = mergedIn(m.fetch.gl.Merged, w.curStart, w.now)
-		prevMRs = mergedIn(m.fetch.gl.Merged, w.prevStart, w.curStart)
+		curMRs = mergedIn(w.merged, w.curStart, w.now)
+		prevMRs = mergedIn(w.merged, w.prevStart, w.curStart)
 	}
 	var curMonthAll, prevMonthAll []jira.Issue
 	if m.fetch.ji != nil {
-		curMonthAll = resolvedIn(m.fetch.ji.Resolved, w.dCur, w.today)
-		prevMonthAll = resolvedIn(m.fetch.ji.Resolved, w.dPrev, w.prevEndDate)
+		curMonthAll = resolvedIn(w.resolved, w.dCur, w.today)
+		prevMonthAll = resolvedIn(w.resolved, w.dPrev, w.prevEndDate)
 	}
 	writeBreakdown("🧩 "+ptMonth(w.curStart)+" — composição", curMRs, curMonthAll)
 	writeBreakdown("🧩 "+ptMonth(w.prevStart)+" — composição", prevMRs, prevMonthAll)

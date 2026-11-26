@@ -4,4 +4,4 @@
 wmonit.exe.txt
 
 # Local configuration
-config.toml
+/config.toml

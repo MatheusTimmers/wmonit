@@ -87,3 +87,22 @@ func TestLinks(t *testing.T) {
 		t.Error("IsJiraKey")
 	}
 }
+
+func TestActiveOnBranch(t *testing.T) {
+	st := &Store{Sessions: []Session{
+		{ID: "a", Service: "svc", Branch: "ROT-1", Kind: KindIssue, Status: StatusActive},
+		{ID: "b", Service: "svc", Branch: "ROT-2", Kind: KindMR, Status: StatusCompleted},
+		{ID: "c", Service: "svc", Branch: "develop", Kind: KindFree, Status: StatusActive},
+	}}
+	if s, ok := st.ActiveOnBranch("svc", "ROT-1"); !ok || s.ID != "a" {
+		t.Fatalf("ROT-1 = %v %v", s.ID, ok)
+	}
+	if _, ok := st.ActiveOnBranch("outro", "ROT-1"); ok {
+		t.Error("mesma branch em outro repo não deveria bloquear")
+	}
+	for _, b := range []string{"ROT-2", "develop", ""} {
+		if _, ok := st.ActiveOnBranch("svc", b); ok {
+			t.Errorf("%q não deveria bloquear (concluída, livre ou vazia)", b)
+		}
+	}
+}

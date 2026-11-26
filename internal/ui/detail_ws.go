@@ -24,34 +24,40 @@ type stepInput struct {
 	mr          *gitlab.MRStatus
 	staleReason string
 	git         *worktree.Info
+	// authorUpdated: revisão fechada e o autor subiu ajustes depois dela.
+	authorUpdated bool
 }
 
 func nextStep(in stepInput) string {
 	s := in.sess
 	switch {
+	case s.Archived():
+		return "arquivado — a recria o worktree e retoma a conversa"
 	case !s.Active():
 		return ""
+	case in.staleReason != "":
+		return in.staleReason + " — d remove"
+	case s.Workspace == "" && in.authorUpdated:
+		return "🔄 o autor subiu ajustes — a reabre, atualiza a branch e pede a re-revisão"
+	case s.Workspace == "" && s.IsReview() && s.ReviewedSHA != "":
+		return "revisão entregue, aguardando os ajustes do autor — você é avisado quando ele subir"
 	case s.Workspace == "":
-		return "workspace fechado — w reabre e retoma a conversa"
+		return "workspace fechado — a reabre e retoma a conversa"
 	case in.trust:
-		return "o Claude pede para confiar na pasta — t confirma"
+		return "o Claude pede para confiar na pasta — c confirma"
 	case in.agent != nil && in.agent.Status == herdr.StatusBlocked:
 		return "o Claude espera você (permissão ou pergunta) — a abre no herdr"
 	case s.PendingPrompt != "":
 		return "a tarefa vai para o Claude assim que ele ficar livre"
-	case in.staleReason != "":
-		return in.staleReason + " — f conclui"
 	case in.agent != nil && in.agent.Status == herdr.StatusWorking:
 		return "o Claude está trabalhando — a acompanha no herdr"
 	}
 	if st := in.mr; st != nil {
 		switch {
-		case st.CI() == "failed":
-			return "CI quebrado — p pede ao Claude para corrigir"
 		case st.HasConflicts:
-			return "conflito com a branch de destino — p pede ao Claude o rebase"
+			return "conflito com a branch de destino — c pede ao Claude o rebase"
 		case !st.BlockingDiscussionsResolved:
-			return "threads abertas no MR — p pede ao Claude para responder"
+			return "threads abertas no MR — c pede ao Claude para aplicar os comentários"
 		case st.Ready():
 			return "MR pronto para merge — o abre no navegador"
 		}
@@ -59,13 +65,13 @@ func nextStep(in stepInput) string {
 	if g := in.git; g != nil {
 		switch {
 		case len(g.Dirty) > 0:
-			return "mudanças não commitadas — p pede o commit ao Claude, depois s entrega"
+			return "mudanças não commitadas — c pede o commit ao Claude, depois s entrega"
 		case g.Ahead > 0 || (g.Upstream == "" && len(g.Commits) > 0):
-			return "commits ainda não enviados — s faz o push e abre o MR"
+			return "commits ainda não enviados — s entrega: push e MR"
 		}
 	}
 	if in.agent == nil {
-		return "sem Claude no workspace — p sobe um e manda a mensagem"
+		return "sem Claude no workspace — c sobe um e manda a mensagem"
 	}
 	return ""
 }
@@ -146,14 +152,7 @@ func (m Model) sessionDetailCmd(r wsRow) tea.Cmd {
 
 		b.WriteString(state + "  " + warnStyle.Render(s.Name()) + " " + s.Title + "\n")
 		meta := []string{s.Service}
-		switch {
-		case s.Kind == session.KindFree:
-			meta = append(meta, "livre")
-		case s.IsReview():
-			meta = append(meta, "revisão de MR")
-		default:
-			meta = append(meta, "desenvolvimento")
-		}
+		meta = append(meta, s.ModeLabel())
 		if !s.Created.IsZero() {
 			meta = append(meta, "criado "+ago(s.Created))
 		}
@@ -163,7 +162,7 @@ func (m Model) sessionDetailCmd(r wsRow) tea.Cmd {
 		b.WriteString(dim.Render(strings.Join(meta, " · ")) + "\n")
 		b.WriteString(dim.Render(dir) + "\n\n")
 
-		if step := nextStep(stepInput{sess: s, agent: agent, trust: trust, mr: st, staleReason: stale, git: info}); step != "" {
+		if step := nextStep(stepInput{sess: s, agent: agent, trust: trust, mr: st, staleReason: stale, git: info, authorUpdated: m.authorUpdated(s) != ""}); step != "" {
 			b.WriteString(section.Render("➡ Próximo passo") + "  " + step + "\n\n")
 		}
 		if s.Err != "" {
@@ -231,12 +230,13 @@ func (m Model) sessionDetailCmd(r wsRow) tea.Cmd {
 			}
 			if st != nil {
 				if p := st.Problems(); len(p) > 0 {
-					row("situação", warnStyle.Render(strings.Join(p, " · ")))
+					style := warnStyle
+					if st.State == "merged" {
+						style = okStyle
+					}
+					row("situação", style.Render(strings.Join(p, " · ")))
 				} else if st.Ready() {
 					row("situação", okStyle.Render("pronto para merge"))
-				}
-				if st.HeadPipeline != nil {
-					row("pipeline", st.HeadPipeline.Status+"  "+dim.Render(st.HeadPipeline.WebURL))
 				}
 			} else if mr == nil {
 				row("situação", dim.Render("não está entre os abertos"))

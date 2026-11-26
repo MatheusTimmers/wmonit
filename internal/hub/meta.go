@@ -12,7 +12,12 @@ import (
 
 const MetaSource = "wmonit"
 
-var TokenNames = []string{"wm_task", "wm_jira", "wm_mr", "wm_ci", "wm_git", "wm_todo"}
+// wm_ci e wm_git não são mais publicados (pipeline não é usado; wm_git virou
+// wm_ahead/wm_behind/wm_add/wm_del); ficam na lista para o valor antigo ser
+// limpo no herdr.
+// wm_mr_url não aparece na sidebar: é o link do MR para quem lê o workspace
+// de fora (wmonit ws info), sem consultar o GitLab de novo.
+var TokenNames = []string{"wm_task", "wm_jira", "wm_mr", "wm_mr_url", "wm_ci", "wm_git", "wm_todo", "wm_ahead", "wm_behind", "wm_add", "wm_del"}
 
 type MetaInput struct {
 	Session    session.Session
@@ -41,18 +46,20 @@ func Tokens(in MetaInput) map[string]string {
 	if ref != "" {
 		t["wm_mr"] = ref
 	}
-	if ci := in.MRStatus.CI(); ci != "" {
-		t["wm_ci"] = ciLabel(ci)
+	switch {
+	case in.MR != nil && in.MR.WebURL != "":
+		t["wm_mr_url"] = in.MR.WebURL
+	case in.MRStatus != nil && in.MRStatus.WebURL != "":
+		t["wm_mr_url"] = in.MRStatus.WebURL
+	case s.Kind == session.KindMR:
+		t["wm_mr_url"] = s.URL
 	}
+	// cada número num token próprio: a cor (verde/vermelho) é do config do herdr
 	if g := in.Git; g != nil {
-		var parts []string
-		if len(g.Commits) > 0 {
-			parts = append(parts, fmt.Sprintf("+%d", len(g.Commits)))
-		}
-		if len(g.Dirty) > 0 {
-			parts = append(parts, fmt.Sprintf("●%d", len(g.Dirty)))
-		}
-		t["wm_git"] = strings.Join(parts, " ")
+		t["wm_ahead"] = signed("↑", g.ToPush)
+		t["wm_behind"] = signed("↓", g.ToPull)
+		t["wm_add"] = signed("+", g.Added)
+		t["wm_del"] = signed("-", g.Deleted)
 	}
 	if p := in.MRStatus.Problems(); len(p) > 0 {
 		t["wm_todo"] = clip(strings.Join(p, " · "), 80)
@@ -62,16 +69,12 @@ func Tokens(in MetaInput) map[string]string {
 	return t
 }
 
-func ciLabel(status string) string {
-	switch status {
-	case "success":
-		return "✓ CI"
-	case "failed":
-		return "✗ CI"
-	case "running", "pending", "created", "preparing", "waiting_for_resource":
-		return "… CI"
+// signed devolve "" para zero: token vazio some da linha.
+func signed(prefix string, n int) string {
+	if n == 0 {
+		return ""
 	}
-	return status
+	return fmt.Sprintf("%s%d", prefix, n)
 }
 
 func clip(s string, n int) string {

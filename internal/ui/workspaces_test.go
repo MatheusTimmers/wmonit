@@ -237,7 +237,7 @@ func TestAdoptAndLink(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	m.cursor = 3
-	m, cmd := press(t, m, runes("u"))
+	m, cmd := press(t, m, runes("L"))
 	m = deliver(t, m, cmd)
 	m = poll(t, m)
 	if len(m.sess.Sessions) != 1 || m.sess.Sessions[0].Label != "bode_os" || m.sess.Sessions[0].Workspace != "w3" {
@@ -387,10 +387,12 @@ func TestCreateIssueWorkspaceOnlyContext(t *testing.T) {
 			m.cursor = i
 		}
 	}
-	m, cmd = press(t, m, runes("f"))
+	m, _ = press(t, m, runes("d"))
+	m = selectAction(t, m, actRemove)
+	m, cmd = press(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = deliver(t, m, cmd)
-	if m.sess.Sessions[0].Active() {
-		t.Fatalf("f deveria concluir: %s", m.sui.info)
+	if len(m.sess.Sessions) != 0 {
+		t.Fatalf("d deveria remover: %s", m.sui.info)
 	}
 	if _, err := os.Stat(s.Worktree); !os.IsNotExist(err) {
 		t.Errorf("worktree deveria ter sido removido: %v", err)
@@ -454,5 +456,41 @@ func TestPickerScrollsAndFilters(t *testing.T) {
 	m, _ = press(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.mode != modeNormal {
 		t.Fatalf("enter deveria escolher, mode = %v", m.mode)
+	}
+}
+
+// selectAction põe o cursor do menu aberto na ação pedida.
+func selectAction(t *testing.T, m Model, action string) Model {
+	t.Helper()
+	for i, v := range m.sui.pick.values {
+		if v == action {
+			m.sui.pick.cursor = i
+			return m
+		}
+	}
+	t.Fatalf("menu sem %s: %v", action, m.sui.pick.values)
+	return m
+}
+
+func TestSleepKeepsSession(t *testing.T) {
+	sessions := []session.Session{{ID: "s1", Key: "ROT-512", Label: "rot-512", Workspace: "w1", Agent: "rot-512", Status: session.StatusActive}}
+	m, h := newWorkspaceModel(t, config.Config{}, sessions)
+	for i, r := range m.wsRows() {
+		if r.kind == rowSession {
+			m.cursor = i
+		}
+	}
+	m, _ = press(t, m, runes("d"))
+	if !strings.Contains(m.View().Content, "Adormece workspace") {
+		t.Fatalf("o menu deveria aparecer por cima da lista:\n%s", m.View().Content)
+	}
+	m = selectAction(t, m, actSleep)
+	m, cmd := press(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = deliver(t, m, cmd)
+	if _, ok := hub.Poll(h).WorkspaceByLabel("rot-512"); ok {
+		t.Fatal("adormecer deveria fechar o workspace no herdr")
+	}
+	if len(m.sess.Sessions) != 1 || !m.sess.Sessions[0].Active() {
+		t.Fatalf("a sessão continua para o a retomar: %+v", m.sess.Sessions)
 	}
 }

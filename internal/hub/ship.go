@@ -173,9 +173,11 @@ func staleReason(s session.Session, gl *gitlab.Summary, ji *jira.Summary, status
 			}
 		}
 	}
-	for _, is := range ji.Resolved {
-		if is.Key == key {
-			return "issue " + key + " resolvida"
+	for _, list := range [][]jira.Issue{ji.Resolved, ji.Watched} {
+		for _, is := range list {
+			if is.Key == key {
+				return "issue " + key + " resolvida"
+			}
 		}
 	}
 	return ""

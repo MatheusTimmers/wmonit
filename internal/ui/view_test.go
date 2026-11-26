@@ -36,17 +36,6 @@ func TestResolvedIn(t *testing.T) {
 	}
 }
 
-func TestAvgLeadDays(t *testing.T) {
-	issues := []jira.Issue{
-		{Created: "2026-06-01", Resolved: "2026-06-05"}, // 4 dias
-		{Created: "2026-06-02", Resolved: "2026-06-08"}, // 6 dias
-		{Created: "", Resolved: "2026-06-08"},           // ignorada
-	}
-	if got := avgLeadDays(issues); got != 5 {
-		t.Errorf("avgLeadDays = %v, esperado 5", got)
-	}
-}
-
 func TestSidelineKind(t *testing.T) {
 	cases := map[string]string{
 		"Em Deploy":            "em deploy",

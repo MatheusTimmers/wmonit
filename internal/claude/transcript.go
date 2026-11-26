@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,12 +33,23 @@ func TranscriptPath(sessionID string) string {
 	if sessionID == "" || strings.ContainsAny(sessionID, `/\*?[`) {
 		return ""
 	}
+	// O glob varre todas as pastas de projeto (centenas) a cada chamada;
+	// o caminho achado fica guardado e só é refeito se o arquivo sumir.
+	if p, ok := transcriptPaths.Load(sessionID); ok {
+		if _, err := os.Stat(p.(string)); err == nil {
+			return p.(string)
+		}
+		transcriptPaths.Delete(sessionID)
+	}
 	matches, _ := filepath.Glob(filepath.Join(ConfigDir(), "projects", "*", sessionID+".jsonl"))
 	if len(matches) == 0 {
 		return ""
 	}
+	transcriptPaths.Store(sessionID, matches[0])
 	return matches[0]
 }
+
+var transcriptPaths sync.Map // id da sessão → caminho do .jsonl
 
 type Price struct {
 	Input      float64 `toml:"input"`
@@ -102,6 +115,38 @@ type contentBlock struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 	Name string `json:"name"`
+}
+
+// LastText devolve o último texto do Claude na conversa lendo só o fim do
+// transcript: chamado a cada fim de vez (hook), não pode ler megabytes.
+func LastText(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	const tail = 512 * 1024
+	if info, err := f.Stat(); err == nil && info.Size() > tail {
+		_, _ = f.Seek(info.Size()-tail, 0)
+	}
+	data, _ := io.ReadAll(f)
+	lines := strings.Split(string(data), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		var l transcriptLine
+		if json.Unmarshal([]byte(lines[i]), &l) != nil || l.Type != "assistant" || l.Message == nil || l.IsSidechain {
+			continue
+		}
+		var blocks []contentBlock
+		if json.Unmarshal(l.Message.Content, &blocks) != nil {
+			continue
+		}
+		for j := len(blocks) - 1; j >= 0; j-- {
+			if t := strings.TrimSpace(blocks[j].Text); blocks[j].Type == "text" && t != "" {
+				return t
+			}
+		}
+	}
+	return ""
 }
 
 func ReadUsage(path string) (Usage, error) {

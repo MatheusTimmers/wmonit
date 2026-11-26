@@ -57,6 +57,7 @@ func (m Model) viewReport() string {
 	if n == 0 {
 		b.WriteString(dim.Render("  nenhuma") + "\n")
 	}
+	m.writeWSDay(&b)
 
 	return b.String()
 }

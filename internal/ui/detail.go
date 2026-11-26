@@ -14,13 +14,17 @@ func (m Model) openDetail(it *focusItem) (tea.Model, tea.Cmd) {
 	m.detail.loading = true
 	m.detail.body = ""
 	m.detail.url = m.itemURL(it)
-	if it.mr != nil {
-		m.detail.title = "MR " + it.mr.ShortRef()
-	} else {
-		m.detail.title = it.issue.Key
-	}
+	m.detail.links = m.itemLinks(it)
+	m.detail.title = m.itemTitle(it)
 	m.vp.GotoTop()
 	return m, m.fetchDetail(it)
+}
+
+func (m Model) itemTitle(it *focusItem) string {
+	if it.mr != nil {
+		return "MR " + it.mr.ShortRef()
+	}
+	return it.issue.Key
 }
 
 // updateDetail trata as teclas enquanto o painel de detalhes está aberto.
@@ -33,6 +37,9 @@ func (m Model) updateDetail(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "o":
+		if len(m.detail.links) > 0 {
+			return m.openLinks(m.detail.title, m.detail.links)
+		}
 		return m, openURLCmd(m.detail.url)
 	}
 	m.vp.SetContent(m.content())
