@@ -1,0 +1,23 @@
+43c43,44
+<    - Chain unclear from the diff → `--callers` on the method; still unresolved → put it last, alone3. **Edge questions** — 5–10, each one:
+---
+>    - Chain unclear from the diff → `--callers` on the method; still unresolved → put it last, alone
+> 3. **Edge questions** — 5–10, each one:
+49a51,52
+> 5. **Parecer** — one line: the change against "how I would do it" (`igual` / `parcial` /
+>    `diferente`) and where it diverges; the same goes in `parecer` below
+55c58
+< - `{head: <full sha>, base, mr, ask, how, flows: [{name, steps: [{path, line, level, text}]}],
+---
+> - `{head: <full sha>, base, mr, ask, how, parecer, flows: [{name, steps: [{path, line, level, text}]}],
+58a62,71
+> - `parecer: {veredito, texto, pontos: [{text, path, line}]}` — written after the steps, comparing the
+>   change with `how` (the approach, not its quality: no defect claims, those stay questions)
+>   - `veredito`: `igual` (same approach) / `parcial` (same idea, differs at some point) / `diferente`
+>     (another approach)
+>   - `texto`: 1–3 sentences, pt-BR, where it matches and where it diverges (`A correção do PickBackend
+>     é a mesma ideia...`)
+>   - `pontos`: each divergence, anchored (`path` relative to the repo, line checked with `sed -n`),
+>     written as the difference (`Você validaria e recusaria a config; aqui o ValidateWeights só é
+>     chamado`); `igual` → empty list
+>   - bode shows it on top of the guide ("Faz em parte como você faria")
