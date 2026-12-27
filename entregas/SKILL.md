@@ -266,10 +266,12 @@ Judge content, not form — the author's layout won't match `runtime-test` §8; 
    🟠 when the hole is the ticket's main ask
 6. Report → table path × scenario × ✅/🟡/❌ in the coverage note, before the verdict
 
-### Independent adversary — mandatory, every run
+### Independent adversary — only when asked
 
-Launch it **before** forming a verdict, in parallel with your own reading — it must not inherit
-your conclusion or the author's framing.
+Runs only when the user asks for it (`adversário`, `segunda opinião`) — not on every review. The
+quick second opinion lives in bode ("segunda opinião" in the task's changes tab). When asked, launch
+it **before** forming a verdict, in parallel with your own reading — it must not inherit your
+conclusion or the author's framing.
 
 - `Agent`, `subagent_type: general-purpose`; the prompt carries only:
   - worktree path, `<merge-base>..<sha>`, the ticket's requirement (Jira "O que precisa ser feito")
@@ -317,7 +319,7 @@ Read the reference's code before judging the MR, and compare side by side:
 
 ### Conventions agent — mandatory, last step of every run
 
-After the adversary, the matrix and my own passes, before the verdict: launch the
+After the matrix, my own passes and the adversary (if it ran), before the verdict: launch the
 `check-convencoes` agent (`subagent_type: check-convencoes`) with the worktree, `<merge-base>..<sha>`,
 the tag and the list of findings already in the report. Each violation it returns → a comment in
 the report (§4) unless already raised; its "Perguntas" → ❓ or settled in the code; its
@@ -326,10 +328,11 @@ only when the fact is false in the code. Re-review → run it again over the MR 
 
 ### Verdict gate
 
-- Verdict only with every matrix cell proven and every adversary finding settled; otherwise
+- Verdict only with every matrix cell proven and every adversary finding settled (when it ran); otherwise
   `Parecer: ⏸ PENDENTE — falta provar <célula/achado>` and stop
 - Changing a verdict already given → only with a new fact proven in the code, named in the reply;
-  another reviewer's comment, the user's question or a bot approval → rerun the matrix/adversary
+  another reviewer's comment, the user's question or a bot approval → rerun the matrix (and the
+  adversary, if it ran)
   for that point, never flip on the claim itself
 
 ## 3. What is worth a comment
@@ -426,7 +429,8 @@ no code changes.
   comments it absorbs get replaced by it
 - **New code of the fixes** → same bar as §2 and the conventions pass, over the lines changed
   since `<prev>` only; nothing already raised in an earlier round
-- **Adversary + condition matrix again** (§2) over the MR as it is now; verdict gate applies
+- **Condition matrix again** (§2) over the MR as it is now, plus the adversary if the user asked for
+  it; verdict gate applies
 - **Test evidence pass again** (§2) over the current MR description — the author may have added
   or changed tests in the round
 - **Output**
