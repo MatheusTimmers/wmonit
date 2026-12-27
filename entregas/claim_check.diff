@@ -1,0 +1,120 @@
+1c1,6
+< """Stop hook: audita a mensagem final do assistente.
+---
+> """Auditoria de evidência da mensagem final do assistente.
+> 
+> Roda quando você pede: pelo botão "conferir resposta" do bode, ou à mão com
+> `python claim_check.py --manual <transcript.jsonl> [--cwd <pasta>]`, que imprime
+> `{"mensagem": ..., "problemas": [...], "pedido": ...}`. Como Stop hook só audita
+> com CLAIM_CHECK_AUTO=1 no ambiente (antes rodava em toda resposta).
+139,151c144,145
+< def main():
+<     if os.environ.get(NESTED_ENV):
+<         return 0
+<     try:
+<         data = json.load(sys.stdin)
+<     except ValueError:
+<         return 0
+< 
+<     path = data.get("transcript_path")
+<     if not path or not os.path.exists(path):
+<         return 0
+<     entries = load_transcript(path)
+< 
+---
+> def final_message(entries):
+>     """O último prompt real do usuário e a mensagem final (texto após a última ferramenta)."""
+167c161,226
+<     final_msg = "\n".join(p for p in final_parts if p).strip()
+---
+>     return last_prompt, "\n".join(p for p in final_parts if p).strip()
+> 
+> 
+> def audit(final_msg, cwd):
+>     """Os problemas que os dois juízes acharam (lista vazia: nada a corrigir)."""
+>     env = dict(os.environ, **{NESTED_ENV: "1"})
+>     proofs = run_judge(JUDGE_PROMPT % final_msg, env, cwd, tools=True)
+>     coherence = run_judge(COHERENCE_PROMPT % final_msg, env, cwd, tools=False)
+>     verdicts = [collect(proofs, env, cwd, True), collect(coherence, env, cwd, False)]
+>     return [p for v in verdicts if not v.get("ok") for p in (v.get("problemas") or [])]
+> 
+> 
+> def correction(problems):
+>     """O texto que volta ao assistente para ele reescrever."""
+>     lines = ["- \"%s\": %s" % (p.get("afirmacao", "?"), p.get("motivo", "?")) for p in problems]
+>     return (
+>         "AUDITORIA DE EVIDÊNCIA: a mensagem final tem afirmações sem origem comprovada.\n"
+>         + "\n".join(lines)
+>         + "\n\nReescreva a mensagem: para cada item, cite a origem (arquivo:linha, linha de log, comando e saída, commit/MR, ticket) "
+>         "depois de conferi-la, ou marque a afirmação com 🔴 **NÃO PROVADO** (emoji + negrito + maiúsculas). Não invente origem.\n"
+>         "Fonte que confirma está ao seu alcance → vá buscá-la antes de reescrever. Causa não confirmada → mantenha-a no topo como "
+>         "`Provável causa: X — falta Y para confirmar`, com a recomendação; não a dilua numa lista de ressalvas de mesmo peso."
+>     )
+> 
+> 
+> def manual(args):
+>     """--manual <transcript> [--cwd <pasta>]: audita a última resposta e imprime o resultado em JSON."""
+>     if not args:
+>         print(json.dumps({"erro": "falta o caminho da conversa (.jsonl)"}, ensure_ascii=False))
+>         return 2
+>     path, cwd = args[0], None
+>     if "--cwd" in args[1:]:
+>         i = args.index("--cwd")
+>         cwd = args[i + 1] if i + 1 < len(args) else None
+>     if not os.path.exists(path):
+>         print(json.dumps({"erro": "conversa não encontrada: %s" % path}, ensure_ascii=False))
+>         return 2
+>     os.makedirs(os.path.join(tempfile.gettempdir(), "claude_claim_check"), exist_ok=True)
+>     _, final_msg = final_message(load_transcript(path))
+>     if len(final_msg) < MIN_CHARS:
+>         print(json.dumps({"mensagem": final_msg, "problemas": [], "pedido": ""}, ensure_ascii=False))
+>         return 0
+>     try:
+>         problems = audit(final_msg, cwd)
+>     except Exception as exc:
+>         print(json.dumps({"erro": "a auditoria não rodou (%s: %s)" % (type(exc).__name__, exc)}, ensure_ascii=False))
+>         return 1
+>     print(json.dumps({"mensagem": final_msg, "problemas": problems, "pedido": correction(problems) if problems else ""}, ensure_ascii=False))
+>     return 0
+> 
+> 
+> def main():
+>     if len(sys.argv) > 1 and sys.argv[1] == "--manual":
+>         return manual(sys.argv[2:])
+>     if os.environ.get(NESTED_ENV) or not os.environ.get("CLAIM_CHECK_AUTO"):
+>         return 0
+>     try:
+>         data = json.load(sys.stdin)
+>     except ValueError:
+>         return 0
+> 
+>     path = data.get("transcript_path")
+>     if not path or not os.path.exists(path):
+>         return 0
+>     entries = load_transcript(path)
+>     last_prompt, final_msg = final_message(entries)
+185d243
+<     env = dict(os.environ, **{NESTED_ENV: "1"})
+188,190c246
+<         proofs = run_judge(JUDGE_PROMPT % final_msg, env, cwd, tools=True)
+<         coherence = run_judge(COHERENCE_PROMPT % final_msg, env, cwd, tools=False)
+<         verdicts = [collect(proofs, env, cwd, True), collect(coherence, env, cwd, False)]
+---
+>         problems = audit(final_msg, cwd)
+194,196d249
+< 
+<     verdict = {"problemas": [p for v in verdicts if not v.get("ok") for p in (v.get("problemas") or [])]}
+<     problems = verdict.get("problemas") or []
+202,211c255
+<     lines = ["- \"%s\": %s" % (p.get("afirmacao", "?"), p.get("motivo", "?")) for p in problems]
+<     reason = (
+<         "AUDITORIA DE EVIDÊNCIA: a mensagem final tem afirmações sem origem comprovada.\n"
+<         + "\n".join(lines)
+<         + "\n\nReescreva a mensagem: para cada item, cite a origem (arquivo:linha, linha de log, comando e saída, commit/MR, ticket) "
+<         "depois de conferi-la, ou marque a afirmação com 🔴 **NÃO PROVADO** (emoji + negrito + maiúsculas). Não invente origem.\n"
+<         "Fonte que confirma está ao seu alcance → vá buscá-la antes de reescrever. Causa não confirmada → mantenha-a no topo como "
+<         "`Provável causa: X — falta Y para confirmar`, com a recomendação; não a dilua numa lista de ressalvas de mesmo peso."
+<     )
+<     print(json.dumps({"decision": "block", "reason": reason}))
+---
+>     print(json.dumps({"decision": "block", "reason": correction(problems)}))

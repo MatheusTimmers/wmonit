@@ -21,33 +21,3 @@
 >     written as the difference (`Você validaria e recusaria a config; aqui o ValidateWeights só é
 >     chamado`); `igual` → empty list
 >   - bode shows it on top of the guide ("Faz em parte como você faria")
-256c269
-< ### Independent adversary — mandatory, every run
----
-> ### Independent adversary — only when asked
-258,259c271,274
-< Launch it **before** forming a verdict, in parallel with your own reading — it must not inherit
-< your conclusion or the author's framing.
----
-> Runs only when the user asks for it (`adversário`, `segunda opinião`) — not on every review. The
-> quick second opinion lives in bode ("segunda opinião" in the task's changes tab). When asked, launch
-> it **before** forming a verdict, in parallel with your own reading — it must not inherit your
-> conclusion or the author's framing.
-307c322
-< After the adversary, the matrix and my own passes, before the verdict: launch the
----
-> After the matrix, my own passes and the adversary (if it ran), before the verdict: launch the
-316c331
-< - Verdict only with every matrix cell proven and every adversary finding settled; otherwise
----
-> - Verdict only with every matrix cell proven and every adversary finding settled (when it ran); otherwise
-319c334,335
-<   another reviewer's comment, the user's question or a bot approval → rerun the matrix/adversary
----
->   another reviewer's comment, the user's question or a bot approval → rerun the matrix (and the
->   adversary, if it ran)
-416c432,433
-< - **Adversary + condition matrix again** (§2) over the MR as it is now; verdict gate applies
----
-> - **Condition matrix again** (§2) over the MR as it is now, plus the adversary if the user asked for
->   it; verdict gate applies
